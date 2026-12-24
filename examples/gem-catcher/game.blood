@@ -11,7 +11,7 @@ priv const MAX_LIVES: u32 = 3
 priv const BASKET_PATH: str = "basket.aseprite"
 priv const GEM_PATH: str = "gem.aseprite"
 priv const HAZARD_PATH: str = "hazard.aseprite"
-priv const FONT_PATH: str = "font_8x16.png"
+priv const FONT_PATH: str = "font_sdf.png"
 
 @repr(C) @derive(Copy)
 pub struct FallingItem {
@@ -353,7 +353,7 @@ priv fn draw_ui_text_centered(
     color: blood2d.math.Color,
 ) -> u64 {
     if font.valid() {
-        let fscale = scale * 0.68
+        let fscale = scale * 0.29
         font.draw_centered(mut out, count, text, center_x, y, fscale, color)
     } else {
         blood2d.graphics.draw_text_centered(mut out, count, text, center_x, y, scale, color)
@@ -373,10 +373,10 @@ priv fn draw_label_u32_centered(
     value_color: blood2d.math.Color,
 ) -> u64 {
     if font.valid() {
-        let fscale = scale * 0.68
+        let fscale = scale * 0.29
         let lw = font.measure_width(label, fscale)
         let dw = u32_digit_count(value).to_f32() * font.advance * fscale
-        let gap = fscale * 3.0
+        let gap = fscale * 5.0
         let start_x = center_x - (lw + gap + dw) * 0.5
         let n = font.draw(mut out, count, label, start_x, y, fscale, label_color)
         font.draw_u32(mut out, n, value, start_x + lw + gap, y, fscale, value_color)
@@ -407,7 +407,7 @@ priv fn build_draw_commands(
     let basket = assets.find(BASKET_PATH)
     let gem = assets.find(GEM_PATH)
     let hazard = assets.find(HAZARD_PATH)
-    let font = blood2d.graphics.BitmapFont.ascii_grid(assets.find(FONT_PATH), 16, 6)
+    let font = blood2d.graphics.BitmapFont.sdf_ascii_grid(assets.find(FONT_PATH), 16, 6, 0.54)
 
     let shake_x = if s.shake_time > 0.0 {
         let wave = (s.tick_count % 2)
@@ -494,8 +494,8 @@ priv fn build_draw_commands(
         n = draw_named_sprite(mut out, n, hazard, blood2d.math.Rect.new(cx + preview_sz * 0.15, s.height * 0.295, preview_sz, preview_sz), s.anim_time, red, white)
         if font.valid() {
             let shadow_c = blood2d.math.Color.rgba(0.0, 0.0, 0.0, 0.65)
-            let tw = font.measure_width("GEM CATCHER", title_scale * 0.72)
-            n = font.draw_shadowed(mut out, n, "GEM CATCHER", cx - tw * 0.5, s.height * 0.415, title_scale * 0.72, cyan, shadow_c, 5.0)
+            let tw = font.measure_width("GEM CATCHER", title_scale * 0.30)
+            n = font.draw_shadowed(mut out, n, "GEM CATCHER", cx - tw * 0.5, s.height * 0.41, title_scale * 0.30, cyan, shadow_c, 6.0)
         } else {
             n = draw_ui_text_centered(font, mut out, n, "GEM CATCHER", cx, s.height * 0.42, title_scale, cyan)
         }

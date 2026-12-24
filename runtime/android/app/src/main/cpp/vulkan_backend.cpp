@@ -59,6 +59,7 @@ struct VkState {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkDescriptorPool desc_pool = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
+    VkSampler sampler_linear = VK_NULL_HANDLE;
 
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd_bufs[kFramesInFlight]{};
@@ -172,7 +173,7 @@ void destroy_texture(uint32_t slot) {
     t = VkTexture{};
 }
 
-bool upload_rgba_texture(uint32_t slot, uint32_t width, uint32_t height, const uint8_t* pixels) {
+bool upload_rgba_texture(uint32_t slot, uint32_t width, uint32_t height, const uint8_t* pixels, bool linear = false) {
     if (!g_vk.initialized || slot >= kMaxTextureSlots || width == 0 || height == 0 || !pixels) {
         return false;
     }
@@ -286,7 +287,7 @@ bool upload_rgba_texture(uint32_t slot, uint32_t width, uint32_t height, const u
         return false;
     }
     VkDescriptorImageInfo dii{};
-    dii.sampler = g_vk.sampler;
+    dii.sampler = linear ? g_vk.sampler_linear : g_vk.sampler;
     dii.imageView = tex.view;
     dii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkWriteDescriptorSet w{};
@@ -420,9 +421,9 @@ bool create_pipeline() {
     cb.pAttachments = &cba;
 
     VkPushConstantRange pcr{};
-    pcr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    pcr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     pcr.offset = 0;
-    pcr.size = sizeof(float) * 2;
+    pcr.size = sizeof(float) * 4;
 
     VkPipelineLayoutCreateInfo pli{};
     pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -617,6 +618,7 @@ void destroy_all() {
         }
         if (g_vk.query_pool) vkDestroyQueryPool(g_vk.device, g_vk.query_pool, nullptr);
         if (g_vk.cmd_pool) vkDestroyCommandPool(g_vk.device, g_vk.cmd_pool, nullptr);
+        if (g_vk.sampler_linear) vkDestroySampler(g_vk.device, g_vk.sampler_linear, nullptr);
         if (g_vk.sampler) vkDestroySampler(g_vk.device, g_vk.sampler, nullptr);
         if (g_vk.desc_pool) vkDestroyDescriptorPool(g_vk.device, g_vk.desc_pool, nullptr);
         if (g_vk.desc_layout) vkDestroyDescriptorSetLayout(g_vk.device, g_vk.desc_layout, nullptr);
@@ -850,6 +852,13 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
         destroy_all();
         return JNI_FALSE;
     }
+    VkSamplerCreateInfo sil = si;
+    sil.magFilter = VK_FILTER_LINEAR;
+    sil.minFilter = VK_FILTER_LINEAR;
+    if (vkCreateSampler(g_vk.device, &sil, nullptr, &g_vk.sampler_linear) != VK_SUCCESS) {
+        destroy_all();
+        return JNI_FALSE;
+    }
 
     VkCommandPoolCreateInfo cpi{};
     cpi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -930,7 +939,8 @@ Java_dev_blood2d_poc_VulkanNative_nativeUploadTexture(
     jint slot,
     jint width,
     jint height,
-    jbyteArray rgba_bytes
+    jbyteArray rgba_bytes,
+    jboolean linear
 ) {
     if (!rgba_bytes || width <= 0 || height <= 0 || slot < 0) return JNI_FALSE;
     jbyte* elems = env->GetByteArrayElements(rgba_bytes, nullptr);
@@ -939,7 +949,8 @@ Java_dev_blood2d_poc_VulkanNative_nativeUploadTexture(
         static_cast<uint32_t>(slot),
         static_cast<uint32_t>(width),
         static_cast<uint32_t>(height),
-        reinterpret_cast<const uint8_t*>(elems));
+        reinterpret_cast<const uint8_t*>(elems),
+        linear == JNI_TRUE);
     env->ReleaseByteArrayElements(rgba_bytes, elems, JNI_ABORT);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
@@ -1027,18 +1038,29 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     int32_t draw_calls = 0;
     if (n > 0) {
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vk.pipeline);
-        const float pc[2] = {static_cast<float>(screen_w), static_cast<float>(screen_h)};
-        vkCmdPushConstants(cb, g_vk.pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), pc);
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cb, 0, 1, &g_vk.vbo[fidx], &offset);
 
         uint32_t run_start = 0;
         while (run_start < n) {
-            const uint32_t raw_slot = static_cast<uint32_t>(k[run_start * kIntsPerCmd]);
+            const uint32_t raw_slot = static_cast<uint32_t>(k[run_start * kIntsPerCmd + 0]);
+            const bool is_sdf = (static_cast<uint32_t>(k[run_start * kIntsPerCmd + 1]) == 2u);
             uint32_t run_end = run_start + 1;
-            while (run_end < n && static_cast<uint32_t>(k[run_end * kIntsPerCmd]) == raw_slot) {
+            while (run_end < n
+                   && static_cast<uint32_t>(k[run_end * kIntsPerCmd + 0]) == raw_slot
+                   && (static_cast<uint32_t>(k[run_end * kIntsPerCmd + 1]) == 2u) == is_sdf) {
                 run_end += 1;
             }
+            const float pc[4] = {
+                static_cast<float>(screen_w),
+                static_cast<float>(screen_h),
+                is_sdf ? 1.0f : 0.0f,
+                0.0f,
+            };
+            vkCmdPushConstants(
+                cb, g_vk.pipeline_layout,
+                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                0, sizeof(pc), pc);
             const uint32_t slot = (raw_slot < kMaxTextureSlots && g_vk.textures[raw_slot].valid) ? raw_slot : 0;
             vkCmdBindDescriptorSets(
                 cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vk.pipeline_layout,

@@ -17,6 +17,8 @@ pub struct BitmapFont {
     pub line_gap: f32 = 2.0
     pub first_char: u8 = 32
     pub char_count: u8 = 96
+    /// 0 = normal bitmap sprite glyphs (`CMD_SPRITE`), 1 = Signed Distance Field (`CMD_SDF`).
+    pub is_sdf: u32 = 0
 }
 
 /// Builds a `BitmapFont` from a registered `AssetEntry` (inheriting its atlas slot & UV bounds).
@@ -58,6 +60,25 @@ pub fn BitmapFont.ascii_grid(entry: blood2d.assets.AssetEntry, cols: u32, rows: 
     }
     let cw = entry.width.to_f32() / cols.to_f32()
     BitmapFont.from_asset(entry, cols, rows, 32u8, cw)
+}
+
+/// Convenience constructor for a LINEAR-filtered Signed Distance Field ASCII font atlas (`*_sdf.png`).
+pub fn BitmapFont.sdf_ascii_grid(
+    entry: blood2d.assets.AssetEntry,
+    cols: u32,
+    rows: u32,
+    advance_ratio: f32,
+) -> BitmapFont {
+    let f = BitmapFont.ascii_grid(entry, cols, rows)
+    if !f.valid() {
+        return f
+    }
+    let ratio = if advance_ratio > 0.0 { advance_ratio } else { 0.62 }
+    BitmapFont {
+        advance: f.cell_w * ratio,
+        is_sdf: 1,
+        ..f
+    }
 }
 
 pub fn BitmapFont.valid(f: BitmapFont) -> bool {
@@ -146,11 +167,13 @@ pub fn BitmapFont.draw(
             continue
         }
         let uv = f.glyph_uv(ch)
-        n = push_cmd(
-            mut out,
-            n,
-            sprite_cmd(f.tex_id, blood2d.math.Rect.new(cx, cy, gw, gh), uv, color),
-        )
+        let rect = blood2d.math.Rect.new(cx, cy, gw, gh)
+        let cmd = if f.is_sdf != 0 {
+            sdf_cmd(f.tex_id, rect, uv, color)
+        } else {
+            sprite_cmd(f.tex_id, rect, uv, color)
+        }
+        n = push_cmd(mut out, n, cmd)
         cx += adv
     }
     n
@@ -251,4 +274,9 @@ test "bitmap font maps atlas sub-rects, skips spaces, handles newlines, and emit
 
     let n_num = font.draw_u32(mut cmds, 0, 123, 0.0, 0.0, 1.0, blood2d.math.Color.white())
     assert n_num == 3
+
+    let sdf = BitmapFont.sdf_ascii_grid(entry, 16, 6, 0.6)
+    assert sdf.is_sdf == 1
+    let n_sdf = sdf.draw(mut cmds, 0, "OK", 0.0, 0.0, 1.0, blood2d.math.Color.white())
+    assert n_sdf == 2 && cmds[0].kind == CMD_SDF
 }

@@ -2,6 +2,7 @@ namespace blood2d.graphics
 
 pub const CMD_QUAD: u32 = 0
 pub const CMD_SPRITE: u32 = 1
+pub const CMD_SDF: u32 = 2
 
 /// Fixed-layout GPU draw command transferred in batches across the C ABI (one JNI call/frame).
 /// tex_id == 0 draws a solid colored quad; tex_id > 0 samples texture slot `tex_id` with (u0,v0)-(u1,v1).
@@ -63,6 +64,31 @@ pub fn sprite_cmd(
         a: tint.a,
         tex_id,
         kind: CMD_SPRITE,
+    }
+}
+
+/// Draw command sampled as a Signed Distance Field (smooth anti-aliased scaling via `fwidth`).
+pub fn sdf_cmd(
+    tex_id: u32,
+    rect: blood2d.math.Rect,
+    uv: blood2d.math.Rect,
+    tint: blood2d.math.Color,
+) -> DrawCmd {
+    DrawCmd {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        u0: uv.x,
+        v0: uv.y,
+        u1: uv.x + uv.w,
+        v1: uv.y + uv.h,
+        r: tint.r,
+        g: tint.g,
+        b: tint.b,
+        a: tint.a,
+        tex_id,
+        kind: CMD_SDF,
     }
 }
 

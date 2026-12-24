@@ -86,12 +86,17 @@ object AssetScanner {
 
         if (loaded.isEmpty()) return "none"
 
+        val isLinearAsset = { p: String ->
+            val l = p.lowercase()
+            l.endsWith("_sdf.png") || l.endsWith(".sdf.png")
+        }
+
         val candidates = loaded
-            .filter { it.stripWidth <= MAX_PACKABLE_DIM && it.height <= MAX_PACKABLE_DIM }
+            .filter { !isLinearAsset(it.path) && it.stripWidth <= MAX_PACKABLE_DIM && it.height <= MAX_PACKABLE_DIM }
             .sortedWith(compareByDescending<LoadedSprite> { it.height }.thenBy { it.path })
 
         val overflow = ArrayList<LoadedSprite>(
-            loaded.filter { it.stripWidth > MAX_PACKABLE_DIM || it.height > MAX_PACKABLE_DIM }
+            loaded.filter { isLinearAsset(it.path) || it.stripWidth > MAX_PACKABLE_DIM || it.height > MAX_PACKABLE_DIM }
         )
 
         var atlasW = 0
@@ -162,7 +167,8 @@ object AssetScanner {
                 Log.w(TAG, "Texture slot limit ($MAX_TEXTURE_SLOTS) reached; skipping ${s.path}")
                 break
             }
-            renderer.uploadRgba(nextSlot, s.stripWidth, s.height, s.rgba)
+            val linear = isLinearAsset(s.path)
+            renderer.uploadRgba(nextSlot, s.stripWidth, s.height, s.rgba, linear = linear)
             val rc = BloodBridge.registerAsset(
                 path = s.path,
                 slot = nextSlot,
@@ -172,7 +178,7 @@ object AssetScanner {
                 frameDurationMs = s.frameDurationMs,
                 loopMode = s.loopMode,
             )
-            Log.i(TAG, "Asset slot=$nextSlot -> ${s.path} (${s.stripWidth}x${s.height} frames=${s.frameCount} reg=$rc)")
+            Log.i(TAG, "Asset slot=$nextSlot -> ${s.path} (${s.stripWidth}x${s.height} frames=${s.frameCount} linear=$linear reg=$rc)")
             if (summary == "none") summary = "${s.path} (${s.frameCount}f)"
             nextSlot += 1
         }

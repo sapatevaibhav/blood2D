@@ -25,6 +25,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
     private var vbo: Int = 0
     private var locScreen: Int = -1
     private var locTex: Int = -1
+    private var locMode: Int = -1
     private var whiteTex: Int = 0
     private val textures = HashMap<Int, Int>()
 
@@ -43,6 +44,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
 
         locScreen = GLES30.glGetUniformLocation(program, "uScreen")
         locTex = GLES30.glGetUniformLocation(program, "uTex")
+        locMode = GLES30.glGetUniformLocation(program, "uMode")
 
         val vaos = IntArray(1)
         val vbos = IntArray(1)
@@ -107,7 +109,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         Log.i(TAG, "Uploaded texture slot=$slot size=${bitmap.width}x${bitmap.height} glId=$texId")
     }
 
-    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray) {
+    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean) {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val texId = ids[0]
@@ -115,9 +117,10 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             put(rgba)
             position(0)
         }
+        val filter = if (linear) GLES30.GL_LINEAR else GLES30.GL_NEAREST
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexImage2D(
@@ -184,16 +187,21 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, out * 4, vertexBuffer)
 
-        // Emit one GL draw call per contiguous texture run.
+        // Emit one GL draw call per contiguous (texture, mode) run.
         var drawCalls = 0
         var runStart = 0
         val ints = batch.ints
         while (runStart < count) {
-            val slot = ints[runStart * DrawBatch.INTS_PER_CMD]
+            val slot = ints[runStart * DrawBatch.INTS_PER_CMD + 0]
+            val isSdf = ints[runStart * DrawBatch.INTS_PER_CMD + 1] == 2
             var runEnd = runStart + 1
-            while (runEnd < count && ints[runEnd * DrawBatch.INTS_PER_CMD] == slot) {
+            while (runEnd < count
+                && ints[runEnd * DrawBatch.INTS_PER_CMD + 0] == slot
+                && (ints[runEnd * DrawBatch.INTS_PER_CMD + 1] == 2) == isSdf
+            ) {
                 runEnd += 1
             }
+            GLES30.glUniform1f(locMode, if (isSdf) 1f else 0f)
             val glTex = textures[slot] ?: whiteTex
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, glTex)
             GLES30.glDrawArrays(
@@ -216,6 +224,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         vbo = 0
         locScreen = -1
         locTex = -1
+        locMode = -1
         whiteTex = 0
         textures.clear()
         lastDrawCalls = 0
@@ -326,9 +335,17 @@ precision mediump float;
 in vec2 vUv;
 in vec4 vColor;
 uniform sampler2D uTex;
+uniform float uMode;
 out vec4 fragColor;
 void main() {
-    fragColor = texture(uTex, vUv) * vColor;
+    if (uMode > 0.5) {
+        float dist = texture(uTex, vUv).a;
+        float w = max(fwidth(dist) * 0.75, 0.004);
+        float alpha = smoothstep(0.5 - w, 0.5 + w, dist);
+        fragColor = vec4(vColor.rgb, vColor.a * alpha);
+    } else {
+        fragColor = texture(uTex, vUv) * vColor;
+    }
 }
 """
     }

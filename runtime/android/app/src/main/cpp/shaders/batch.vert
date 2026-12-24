@@ -6,6 +6,7 @@ layout(location = 2) in vec4 aColor;
 
 layout(push_constant) uniform PushConstants {
     vec2 uScreen;
+    float uMode;
 } pc;
 
 layout(location = 0) out vec2 vUv;
