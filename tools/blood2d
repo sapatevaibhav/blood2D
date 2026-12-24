@@ -46,6 +46,7 @@ Usage:
   blood2d check
   blood2d build [game-dir] [--renderer vulkan|gles3|auto] [--release] [--aab] [--out <dir>]
   blood2d run   [game-dir] [--renderer vulkan|gles3|auto] [--sprites N]
+  blood2d validate [game-dir] [--sprites N]
   blood2d clean
 EOF
 }
@@ -373,6 +374,78 @@ cmd_run() {
   "$ADB_BIN" shell am start -W -n "$app_id/dev.blood2d.poc.MainActivity" --ei sprites "$sprites"
 }
 
+cmd_validate() {
+  local game_dir
+  game_dir="$(default_game_dir)"
+  local sprites="0"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --sprites) sprites="$2"; shift 2 ;;
+      --*) echo "ERROR: unknown option $1" >&2; exit 1 ;;
+      *) game_dir="$1"; shift ;;
+    esac
+  done
+
+  "$ROOT_DIR/tools/fetch-vulkan-validation.sh"
+
+  local validation_out="$ROOT_DIR/build/validation"
+  export BLOOD2D_VULKAN_VALIDATION=1
+  cmd_build "$game_dir" --renderer vulkan --out "$validation_out"
+  unset BLOOD2D_VULKAN_VALIDATION
+  # Do not leave the ~27 MB layer staged in jniLibs after the validation APK is built.
+  rm -f "$ROOT_DIR/runtime/android/app/src/main/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
+
+  local app_id pkg_name apk
+  app_id="$(grep '^blood2d.appId=' "$ROOT_DIR/generated/android.properties" | cut -d= -f2-)"
+  pkg_name="$(grep '^blood2d.pkgName=' "$ROOT_DIR/generated/android.properties" | cut -d= -f2- | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+  apk="$validation_out/apk/${pkg_name}-vulkan-debug.apk"
+  if [[ ! -f "$apk" ]]; then
+    echo "ERROR: expected APK at $apk" >&2
+    exit 1
+  fi
+
+  "$ADB_BIN" install -r "$apk" >/dev/null
+  rm -rf "$validation_out"
+  "$ADB_BIN" shell am force-stop "$app_id" || true
+  "$ADB_BIN" shell settings put global enable_gpu_debug_layers 1
+  "$ADB_BIN" shell settings put global gpu_debug_app "$app_id"
+  "$ADB_BIN" shell settings put global gpu_debug_layers VK_LAYER_KHRONOS_validation
+  "$ADB_BIN" shell settings put global gpu_debug_layer_app "$app_id"
+  "$ADB_BIN" logcat -c
+  "$ADB_BIN" shell am start -W -n "$app_id/dev.blood2d.poc.MainActivity" --ei sprites "$sprites" >/dev/null
+  sleep 5
+
+  local logs validation_errors
+  logs="$("$ADB_BIN" logcat -d -s Blood2DVK:V Blood2DVKVal:V Blood2D:V Blood2DPerf:V VALIDATION:V 2>/dev/null || true)"
+
+  "$ADB_BIN" shell settings delete global gpu_debug_layers >/dev/null || true
+  "$ADB_BIN" shell settings delete global gpu_debug_layer_app >/dev/null || true
+  "$ADB_BIN" shell settings delete global gpu_debug_app >/dev/null || true
+  "$ADB_BIN" shell settings delete global enable_gpu_debug_layers >/dev/null || true
+  "$ADB_BIN" shell am force-stop "$app_id" || true
+
+  # Restore the normal-sized APK on-device (validation APKs add the ~27 MB layer).
+  local normal_apk="$ROOT_DIR/build/outputs/apk/${pkg_name}-vulkan-debug.apk"
+  if [[ -f "$normal_apk" ]]; then
+    "$ADB_BIN" install -r "$normal_apk" >/dev/null 2>&1 || true
+  else
+    "$ADB_BIN" uninstall "$app_id" >/dev/null 2>&1 || true
+  fi
+
+  if ! grep -q "Vulkan validation layer enabled" <<< "$logs" || ! grep -q "Blood2DPerf:" <<< "$logs"; then
+    echo "$logs" >&2
+    echo "ERROR: VK_LAYER_KHRONOS_validation did not produce a running frame (check APK/device)" >&2
+    exit 1
+  fi
+  validation_errors="$(grep -c 'Validation Error' <<< "$logs" || true)"
+  echo "$logs"
+  if [[ "$validation_errors" != "0" ]]; then
+    echo "FAIL: $validation_errors Vulkan validation error(s) detected" >&2
+    exit 1
+  fi
+  echo "OK: active Vulkan validation run completed with 0 validation errors"
+}
+
 cmd_clean() {
   rm -rf "$ROOT_DIR/build" "$ROOT_DIR/generated" \
     "$ROOT_DIR/runtime/android/app/src/main/jniLibs" \
@@ -394,6 +467,7 @@ case "$sub" in
   check) cmd_check ;;
   build) cmd_build "$@" ;;
   run) cmd_run "$@" ;;
+  validate) cmd_validate "$@" ;;
   clean) cmd_clean ;;
   -h|--help|help) usage ;;
   *) echo "ERROR: unknown command '$sub'" >&2; usage; exit 1 ;;

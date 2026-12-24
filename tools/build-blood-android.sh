@@ -118,6 +118,19 @@ fi
 
 cp "$ROOT_DIR/build/libblood_game.so" "$ANDROID_MAIN/jniLibs/arm64-v8a/libblood_game.so"
 
+# Optionally bundle the Khronos validation layer into debug APKs for `blood2d validate`.
+if [[ "${BLOOD2D_VULKAN_VALIDATION:-0}" == "1" ]]; then
+  VALIDATION_LAYER="$ROOT_DIR/build/vk-validation/arm64-v8a/libVkLayer_khronos_validation.so"
+  if [[ ! -f "$VALIDATION_LAYER" ]]; then
+    echo "ERROR: missing $VALIDATION_LAYER (run tools/fetch-vulkan-validation.sh)" >&2
+    exit 1
+  fi
+  cp "$VALIDATION_LAYER" "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
+  echo "  validation:  bundled VK_LAYER_KHRONOS_validation"
+else
+  rm -f "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
+fi
+
 # Compile Vulkan SPIR-V shader headers only when Vulkan is enabled.
 if [[ "$RENDERER" == "vulkan" || "$RENDERER" == "auto" ]]; then
   SHADER_DIR="$ANDROID_MAIN/cpp/shaders"

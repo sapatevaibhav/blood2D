@@ -68,6 +68,10 @@ blood2d build examples/moving-hero --renderer gles3
 blood2d build examples/moving-hero --release --aab
 blood2d run examples/moving-hero --sprites 1000
 
+# Run a debug build under the active Khronos validation layer (0 errors required)
+blood2d validate examples/gem-catcher
+blood2d validate examples/moving-hero --sprites 1000
+
 # Final deliverables land at build/outputs/apk/ and build/outputs/aab/ (override with --out <dir>)
 
 # Scaffold a new game (inside a game folder, just run `blood2d run`)
@@ -149,7 +153,7 @@ idea.md           Specification & roadmap
 This project is actively **work in progress**. Known gaps today:
 
 - Android `arm64-v8a` only (API 28+); no iOS, desktop, or x86_64 emulator ABI yet.
-- Tested on two physical Qualcomm Adreno devices (**OnePlus CPH2793 / Adreno 825 / Android 16** and **vivo V2247 / Adreno 610 / Android 15**); non-Adreno GPUs (Mali, PowerVR, Xclipse) and Vulkan validation layers are not tested yet.
+- Tested on two physical Qualcomm Adreno devices (**OnePlus CPH2793 / Adreno 825 / Android 16** and **vivo V2247 / Adreno 610 / Android 15**); non-Adreno GPUs (Mali, PowerVR, Xclipse) are not tested yet. Active `VK_LAYER_KHRONOS_validation` runs (`blood2d validate`) pass with zero errors/warnings on Adreno 825.
 - Packed sprite atlas supports up to `64` named assets (`AssetTable`) in a single power-of-two page up to `2048×2048`; larger images spill onto standalone GPU slots `2..31`.
 - No Gradle Wrapper (`gradlew`) committed yet (`tools/blood2d` uses cached Gradle `8.x` or system `gradle`).
 - Blood itself is pre-alpha (`v0.0.22`) with breaking changes expected before `1.0`.
@@ -162,7 +166,7 @@ This project is actively **work in progress**. Known gaps today:
 - [x] Shelf-packed sprite atlas & per-asset UV sub-rects (ABI v7, 64 named assets)
 - [x] Vulkan GPU timestamp queries (`vkGpuMs`) & opportunistic debug validation-layer hook
 - [x] Custom atlas-backed `BitmapFont` rendering (`blood2d/graphics/font.blood`)
-- [ ] SDF text & active `VK_LAYER_KHRONOS_validation` run
+- [x] SDF text & active `VK_LAYER_KHRONOS_validation` run
 - [ ] Non-Adreno device benchmarks & release-mode APK profiling
 
 ## Contributing & License

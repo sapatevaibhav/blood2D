@@ -64,7 +64,9 @@ struct VkState {
     VkCommandPool cmd_pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd_bufs[kFramesInFlight]{};
     VkSemaphore img_avail[kFramesInFlight]{};
-    VkSemaphore render_done[kFramesInFlight]{};
+    // Presentation-wait semaphores are keyed by acquired swapchain image, not frame slot:
+    // the presentation engine may hold a semaphore after the queue fence has signaled.
+    VkSemaphore present_done[8]{};
     VkFence in_flight[kFramesInFlight]{};
     VkBuffer vbo[kFramesInFlight]{};
     VkDeviceMemory vbo_mem[kFramesInFlight]{};
@@ -314,6 +316,10 @@ void destroy_swapchain() {
         if (g_vk.swap_views[i] != VK_NULL_HANDLE) {
             vkDestroyImageView(g_vk.device, g_vk.swap_views[i], nullptr);
             g_vk.swap_views[i] = VK_NULL_HANDLE;
+        }
+        if (g_vk.present_done[i] != VK_NULL_HANDLE) {
+            vkDestroySemaphore(g_vk.device, g_vk.present_done[i], nullptr);
+            g_vk.present_done[i] = VK_NULL_HANDLE;
         }
     }
     g_vk.swap_count = 0;
@@ -569,7 +575,11 @@ bool create_swapchain(uint32_t req_w, uint32_t req_h) {
         return false;
     }
 
+    VkSemaphoreCreateInfo smi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
     for (uint32_t i = 0; i < g_vk.swap_count; ++i) {
+        if (vkCreateSemaphore(g_vk.device, &smi, nullptr, &g_vk.present_done[i]) != VK_SUCCESS) {
+            return false;
+        }
         VkImageViewCreateInfo iv{};
         iv.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         iv.image = g_vk.swap_images[i];
@@ -613,7 +623,6 @@ void destroy_all() {
             if (g_vk.vbo[i]) vkDestroyBuffer(g_vk.device, g_vk.vbo[i], nullptr);
             if (g_vk.vbo_mem[i]) vkFreeMemory(g_vk.device, g_vk.vbo_mem[i], nullptr);
             if (g_vk.img_avail[i]) vkDestroySemaphore(g_vk.device, g_vk.img_avail[i], nullptr);
-            if (g_vk.render_done[i]) vkDestroySemaphore(g_vk.device, g_vk.render_done[i], nullptr);
             if (g_vk.in_flight[i]) vkDestroyFence(g_vk.device, g_vk.in_flight[i], nullptr);
         }
         if (g_vk.query_pool) vkDestroyQueryPool(g_vk.device, g_vk.query_pool, nullptr);
@@ -645,7 +654,12 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_utils_callback(
     const int prio = (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
         ? ANDROID_LOG_ERROR
         : (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT ? ANDROID_LOG_WARN : ANDROID_LOG_INFO);
-    __android_log_print(prio, "Blood2DVKVal", "%s", data && data->pMessage ? data->pMessage : "(null)");
+    const char* label = (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+        ? "Validation Error"
+        : (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
+            ? "Validation Warning"
+            : "Validation Info");
+    __android_log_print(prio, "Blood2DVKVal", "%s: %s", label, data && data->pMessage ? data->pMessage : "(null)");
     return VK_FALSE;
 }
 
@@ -897,7 +911,6 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
 
         VkSemaphoreCreateInfo smi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, nullptr, 0};
         vkCreateSemaphore(g_vk.device, &smi, nullptr, &g_vk.img_avail[i]);
-        vkCreateSemaphore(g_vk.device, &smi, nullptr, &g_vk.render_done[i]);
         VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr, VK_FENCE_CREATE_SIGNALED_BIT};
         vkCreateFence(g_vk.device, &fi, nullptr, &g_vk.in_flight[i]);
 
@@ -1090,14 +1103,14 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cb;
     si.signalSemaphoreCount = 1;
-    si.pSignalSemaphores = &g_vk.render_done[fidx];
+    si.pSignalSemaphores = &g_vk.present_done[img_idx];
     vkQueueSubmit(g_vk.queue, 1, &si, g_vk.in_flight[fidx]);
     g_vk.last_record_submit_ms = now_ms() - t_cpu_start;
 
     VkPresentInfoKHR pi{};
     pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &g_vk.render_done[fidx];
+    pi.pWaitSemaphores = &g_vk.present_done[img_idx];
     pi.swapchainCount = 1;
     pi.pSwapchains = &g_vk.swapchain;
     pi.pImageIndices = &img_idx;
