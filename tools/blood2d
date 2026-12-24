@@ -44,7 +44,7 @@ Usage:
   blood2d doctor
   blood2d init <dir> [--name "My Game"] [--renderer vulkan|gles3|auto]
   blood2d check
-  blood2d build [game-dir] [--renderer vulkan|gles3|auto] [--release]
+  blood2d build [game-dir] [--renderer vulkan|gles3|auto] [--release] [--aab] [--out <dir>]
   blood2d run   [game-dir] [--renderer vulkan|gles3|auto] [--sprites N]
   blood2d clean
 EOF
@@ -157,11 +157,13 @@ Package {
             "game_snapshot",
             "game_render_commands",
             "game_set_stress_count",
+            "game_register_asset",
             "game_decode_aseprite",
             "game_pause",
             "game_resume",
             "game_shutdown",
             "blood2d_state_slot",
+            "blood2d_asset_slot",
         ]
     }
 }
@@ -182,7 +184,7 @@ EOF
   cat > "$dir/game.blood" <<'EOF'
 namespace game
 
-pub const ABI_VERSION: u32 = 5
+pub const ABI_VERSION: u32 = 6
 
 @repr(C) @derive(Copy)
 pub struct GameState {
@@ -195,14 +197,21 @@ pub struct GameState {
     pub touch_count: u32 = 0
     pub tick_count: u32 = 0
     pub pending_sfx: u32 = 0
+    pub touches: blood2d.input.TouchTracker = blood2d.input.TouchTracker {}
 }
 
 extern service StateSlot {
     fn ptr() -> std.ffi.MutPtr<GameState> = "blood2d_state_slot"
 }
 
+extern service AssetSlot {
+    fn ptr() -> std.ffi.MutPtr<blood2d.assets.AssetTable> = "blood2d_asset_slot"
+}
+
 priv fn load_state() -> GameState needs { StateSlot, std.Unsafe } { StateSlot.ptr().read() }
 priv fn store_state(move s: GameState) needs { StateSlot, std.Unsafe } { StateSlot.ptr().write(move s) }
+priv fn load_assets() -> blood2d.assets.AssetTable needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().read() }
+priv fn store_assets(move t: blood2d.assets.AssetTable) needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().write(move t) }
 
 @export("game_abi_version") pub fn abi_version() -> u32 { ABI_VERSION }
 
@@ -227,14 +236,15 @@ pub fn update(delta_seconds: f32) {
 }
 
 @export("game_touch")
-pub fn touch(action: i32, _pointer_id: i32, x: f32, y: f32) {
+pub fn touch(action: i32, pointer_id: i32, x: f32, y: f32) {
     provide { StateSlot, std.Unsafe } {
         let s = load_state()
+        s.touches.apply(action, pointer_id, x, y)
         if blood2d.input.touch_action_from_raw(action) is .Down {
             s.x = x; s.y = y; s.touch_count += 1
             s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_TAP)
-            store_state(move s)
         }
+        store_state(move s)
     }
 }
 
@@ -249,10 +259,15 @@ pub fn snapshot(mut out: blood2d.core.FrameSnapshot) {
 
 @export("game_render_commands")
 pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
-    provide { StateSlot, std.Unsafe } {
+    provide { StateSlot, AssetSlot, std.Unsafe } {
         let s = load_state()
         if s.initialized == 0 { return 0 }
-        blood2d.graphics.push_cmd(mut out, 0, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.x - 48.0, s.y - 48.0, 96.0, 96.0), blood2d.math.Color.from_hex(0x38BDF8, 1.0))).to_u32()
+        let n: u64 = 0
+        // Look up any uploaded sprite by path (e.g. load_assets().find("player.aseprite")).
+        let _assets = load_assets()
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.x - 48.0, s.y - 48.0, 96.0, 96.0), blood2d.math.Color.from_hex(0x38BDF8, 1.0)))
+        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP OR DRAG", s.width * 0.5, s.height * 0.25, 4.0, blood2d.math.Color.from_hex(0xCBD5E1, 1.0))
+        n.to_u32()
     }
 }
 
@@ -266,6 +281,15 @@ pub struct AseInfo {
 }
 
 @export("game_set_stress_count") pub fn set_stress_count(_count: u32) {}
+@export("game_register_asset")
+pub fn register_asset(slot: u32, path: [u8], width: u32, height: u32, frame_count: u32, frame_duration_ms: u32, loop_mode: u32) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register(path, slot, width, height, frame_count, frame_duration_ms, loop_mode)
+        store_assets(move table)
+        rc
+    }
+}
 @export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: AseInfo) -> i32 { -1 }
 @export("game_pause") pub fn pause() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 1; store_state(move s) } }
 @export("game_resume") pub fn resume() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 0; store_state(move s) } }
@@ -291,11 +315,13 @@ default_game_dir() {
 cmd_build() {
   local game_dir
   game_dir="$(default_game_dir)"
-  local renderer_override="" variant="Debug"
+  local renderer_override="" variant="Debug" format="apk" out_dir=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --renderer) renderer_override="$2"; shift 2 ;;
       --release) variant="Release"; shift ;;
+      --aab) format="aab"; shift ;;
+      --out) out_dir="$2"; shift 2 ;;
       --*) echo "ERROR: unknown option $1" >&2; exit 1 ;;
       *) game_dir="$1"; shift ;;
     esac
@@ -307,10 +333,21 @@ cmd_build() {
     "$ROOT_DIR/tools/build-blood-android.sh" "$game_dir"
   fi
 
-  local gradle_bin
+  local gradle_bin gradle_task
   gradle_bin="$(find_gradle)" || { echo "ERROR: gradle not found" >&2; exit 1; }
+  if [[ "$format" == "aab" ]]; then
+    gradle_task="bundle${variant}"
+  else
+    gradle_task="assemble${variant}"
+  fi
+
+  local -a gradle_args=("-p" "$ROOT_DIR/runtime/android" "$gradle_task" "--no-daemon")
+  if [[ -n "$out_dir" ]]; then
+    gradle_args+=("-Pblood2d.outputDir=$(mkdir -p "$out_dir" && cd "$out_dir" && pwd)")
+  fi
+
   ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_HOME" \
-    "$gradle_bin" -p "$ROOT_DIR/runtime/android" "assemble${variant}" --no-daemon
+    "$gradle_bin" "${gradle_args[@]}"
 }
 
 cmd_run() {
@@ -332,9 +369,15 @@ cmd_run() {
     cmd_build "$game_dir"
   fi
 
-  local app_id apk
+  local app_id pkg_name renderer apk
   app_id="$(grep '^blood2d.appId=' "$ROOT_DIR/generated/android.properties" | cut -d= -f2-)"
-  apk="$ROOT_DIR/runtime/android/app/build/outputs/apk/debug/app-debug.apk"
+  pkg_name="$(grep '^blood2d.pkgName=' "$ROOT_DIR/generated/android.properties" | cut -d= -f2- | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+  renderer="$(grep '^blood2d.renderer=' "$ROOT_DIR/generated/android.properties" | cut -d= -f2- | tr '[:upper:]' '[:lower:]')"
+  apk="$ROOT_DIR/build/outputs/apk/${pkg_name}-${renderer}-debug.apk"
+  if [[ ! -f "$apk" ]]; then
+    echo "ERROR: expected APK at $apk" >&2
+    exit 1
+  fi
   "$ADB_BIN" install -r "$apk"
   "$ADB_BIN" shell am start -W -n "$app_id/dev.blood2d.poc.MainActivity" --ei sprites "$sprites"
 }

@@ -36,12 +36,21 @@ object AssetScanner {
                 val decoded = BloodBridge.decodeAseprite(aseBytes)
                 if (decoded != null) {
                     renderer.uploadRgba(nextSlot, decoded.stripWidth, decoded.height, decoded.rgba)
+                    val regRc = BloodBridge.registerAsset(
+                        path = path,
+                        slot = nextSlot,
+                        width = decoded.frameWidth,
+                        height = decoded.height,
+                        frameCount = decoded.frameCount,
+                        frameDurationMs = decoded.frameDurationMs,
+                        loopMode = decoded.loopMode,
+                    )
                     val summary = "$path (${decoded.frameCount}f ${decoded.frameDurationMs}ms)"
                     if (nextSlot == 1) firstSummary = summary
                     Log.i(
                         TAG,
                         "Asset slot=$nextSlot -> $path (Blood Aseprite ${decoded.stripWidth}x${decoded.height} " +
-                            "frames=${decoded.frameCount} durMs=${decoded.frameDurationMs} loop=${decoded.loopMode})"
+                            "frames=${decoded.frameCount} durMs=${decoded.frameDurationMs} loop=${decoded.loopMode} reg=$regRc)"
                     )
                     nextSlot += 1
                 } else {
@@ -50,9 +59,15 @@ object AssetScanner {
             } else {
                 val bitmap = TextureLoader.loadAsset(assets, path)
                 renderer.uploadTexture(nextSlot, bitmap)
+                val regRc = BloodBridge.registerAsset(
+                    path = path,
+                    slot = nextSlot,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                )
                 val summary = "$path (${bitmap.width}x${bitmap.height})"
                 if (nextSlot == 1) firstSummary = summary
-                Log.i(TAG, "Asset slot=$nextSlot -> $path (Bitmap ${bitmap.width}x${bitmap.height})")
+                Log.i(TAG, "Asset slot=$nextSlot -> $path (Bitmap ${bitmap.width}x${bitmap.height} reg=$regRc)")
                 bitmap.recycle()
                 nextSlot += 1
             }

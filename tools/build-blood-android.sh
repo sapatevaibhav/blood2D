@@ -149,6 +149,7 @@ fi
 
 # Emit Gradle properties file read by callers (or pass directly on Gradle CLI).
 cat > "$ROOT_DIR/generated/android.properties" <<EOF
+blood2d.pkgName=$PKG_NAME
 blood2d.appName=$APP_NAME
 blood2d.appId=$APP_ID
 blood2d.versionName=$VERSION_NAME

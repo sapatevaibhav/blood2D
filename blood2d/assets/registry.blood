@@ -1,0 +1,147 @@
+namespace blood2d.assets
+
+pub const MAX_ASSETS: u64 = 32
+
+/// Metadata for one uploaded GPU texture slot (static image or packed Aseprite strip).
+/// `slot == 0` indicates an empty or missing entry (GPU slot 0 is reserved for solid quads).
+@repr(C) @derive(Copy)
+pub struct AssetEntry {
+    pub key: u64 = 0
+    pub slot: u32 = 0
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub frame_count: u32 = 1
+    pub frame_duration_ms: u32 = 0
+    pub loop_mode: u32 = 0
+}
+
+/// Fixed-layout registry mapping asset path hashes (e.g. "hero.aseprite") to GPU slots
+/// and animation timing. Fits exactly in Blood2D's 1024-byte `blood2d_asset_slot`.
+@repr(C) @derive(Copy)
+pub struct AssetTable {
+    pub entries: [AssetEntry; 32] = [
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
+    ]
+}
+
+/// Computes an FNV-1a 64-bit hash of a relative asset path (remaps 0 to 1 so 0 means empty).
+@overflow(wrap)
+pub fn path_hash(path: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for b in path {
+        h ^= b.to_u64()
+        h *= 1099511628211u64
+    }
+    if h == 0 { 1u64 } else { h }
+}
+
+/// Inserts or updates an asset entry by path hash or GPU slot. Returns 0 on success, -1 if invalid/full.
+pub fn AssetTable.register(
+    mut t: AssetTable,
+    path: [u8],
+    slot: u32,
+    width: u32,
+    height: u32,
+    frame_count: u32,
+    frame_duration_ms: u32,
+    loop_mode: u32,
+) -> i32 {
+    if slot == 0 || path.len() == 0 {
+        return -1
+    }
+    let key = path_hash(path)
+    let fc = if frame_count == 0 { 1u32 } else { frame_count }
+    let entry = AssetEntry {
+        key,
+        slot,
+        width,
+        height,
+        frame_count: fc,
+        frame_duration_ms,
+        loop_mode,
+    }
+
+    let free_idx: u64 = MAX_ASSETS
+    for i in 0..MAX_ASSETS {
+        let cur = t.entries[i]
+        if cur.key == key || cur.slot == slot {
+            t.entries[i] = entry
+            return 0
+        }
+        if free_idx == MAX_ASSETS && cur.slot == 0 {
+            free_idx = i
+        }
+    }
+
+    if free_idx >= MAX_ASSETS {
+        return -1
+    }
+    t.entries[free_idx] = entry
+    0
+}
+
+/// Looks up an asset by relative path (e.g. `"hero.aseprite"` or `"sprites/coin.png"`).
+/// Returns an entry with `slot == 0` if not registered.
+pub fn AssetTable.find(t: AssetTable, path: [u8]) -> AssetEntry {
+    if path.len() == 0 {
+        return AssetEntry {}
+    }
+    let key = path_hash(path)
+    for i in 0..MAX_ASSETS {
+        let e = t.entries[i]
+        if e.slot != 0 && e.key == key {
+            return e
+        }
+    }
+    AssetEntry {}
+}
+
+/// Returns the GPU texture slot for `path`, or `0` if not registered.
+pub fn AssetTable.slot_of(t: AssetTable, path: [u8]) -> u32 {
+    t.find(path).slot
+}
+
+/// Builds a default playback `Clip` covering all frames of an Aseprite or image asset.
+pub fn AssetEntry.clip(e: AssetEntry) -> blood2d.animation.Clip {
+    let frames = if e.frame_count == 0 { 1u32 } else { e.frame_count }
+    let mode = blood2d.animation.loop_mode_from_ase(e.loop_mode.to_u8())
+    blood2d.animation.Clip.new(0, frames - 1, e.frame_duration_ms.to_u16(), mode)
+}
+
+/// Looks up an asset by path and returns its animation `Clip`.
+pub fn AssetTable.clip_of(t: AssetTable, path: [u8]) -> blood2d.animation.Clip {
+    t.find(path).clip()
+}
+
+test "asset registry fits slot, isolates multiple assets, and updates in place" {
+    assert std.mem.size_of<AssetEntry>() == 32
+    assert std.mem.size_of<AssetTable>() == 1024
+
+    let table = AssetTable {}
+    assert table.register("bg.png", 1, 1080, 1920, 1, 0, 0) == 0
+    assert table.register("hero.aseprite", 2, 16, 16, 2, 150, 0) == 0
+    assert table.register("enemy.aseprite", 3, 24, 24, 4, 90, 2) == 0
+
+    let hero = table.find("hero.aseprite")
+    let enemy = table.find("enemy.aseprite")
+    assert hero.slot == 2 && hero.frame_count == 2 && hero.frame_duration_ms == 150
+    assert enemy.slot == 3 && enemy.frame_count == 4 && enemy.loop_mode == 2
+    assert table.slot_of("bg.png") == 1
+    assert table.slot_of("missing.png") == 0
+
+    // Re-registering an existing path replaces its metadata and slot in place.
+    assert table.register("hero.aseprite", 5, 32, 32, 3, 120, 1) == 0
+    let hero2 = table.find("hero.aseprite")
+    assert hero2.slot == 5 && hero2.width == 32 && hero2.frame_count == 3
+    assert hero2.clip().sample(0.0) == 2
+
+    // Slot 0 is reserved and rejected.
+    assert table.register("bad.png", 0, 8, 8, 1, 0, 0) == -1
+}

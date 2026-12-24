@@ -18,11 +18,16 @@ fun bloodProp(key: String, default: String): String =
 
 val bloodAppName = bloodProp("blood2d.appName", "Blood2D App")
 val bloodAppId = bloodProp("blood2d.appId", "dev.blood2d.app")
+val bloodPkgName = bloodProp("blood2d.pkgName", bloodAppId.substringAfterLast('.'))
+    .lowercase()
+    .replace(Regex("[^a-z0-9_-]"), "")
+    .ifEmpty { "app" }
 val bloodVersionName = bloodProp("blood2d.versionName", "0.1.0")
 val bloodVersionCode = bloodProp("blood2d.versionCode", "1").toInt()
 val bloodOrientation = bloodProp("blood2d.orientation", "portrait")
 val bloodMinSdk = bloodProp("blood2d.minSdk", "28").toInt()
 val bloodRenderer = bloodProp("blood2d.renderer", "vulkan").lowercase()
+val bloodOutputDir = file(bloodProp("blood2d.outputDir", rootProject.file("../../build/outputs").absolutePath))
 
 require(bloodRenderer in setOf("vulkan", "gles3", "auto")) {
     "Invalid blood2d.renderer='$bloodRenderer' (expected vulkan, gles3, or auto)"
@@ -109,4 +114,40 @@ android {
 
 dependencies {
     // Intentionally empty: zero external runtime dependencies.
+}
+
+// Mirror final APK / AAB deliverables into project-level build/outputs/{apk,aab}/
+// (keeping Gradle's intermediate files out of the top-level output folder).
+fun registerOutputExport(
+    taskName: String,
+    sourceSubdir: String,
+    extension: String,
+    destSubdir: String,
+    variantLabel: String,
+) {
+    val srcDir = layout.buildDirectory.dir(sourceSubdir)
+    val outDir = bloodOutputDir.resolve(destSubdir)
+    val baseName = "$bloodPkgName-$bloodRenderer-$variantLabel"
+    tasks.matching { it.name == taskName }.configureEach {
+        doLast {
+            val files = srcDir.get().asFile.listFiles { f ->
+                f.isFile && f.name.endsWith(".$extension")
+            }?.sortedBy { it.name }.orEmpty()
+            if (files.isEmpty()) return@doLast
+            outDir.mkdirs()
+            for (src in files) {
+                val suffix = if (src.name.contains("-unsigned.")) "-unsigned" else ""
+                val dst = outDir.resolve("$baseName$suffix.$extension")
+                src.copyTo(dst, overwrite = true)
+                println("Blood2D output -> ${dst.absolutePath} (${dst.length()} bytes)")
+            }
+        }
+    }
+}
+
+afterEvaluate {
+    registerOutputExport("assembleDebug", "outputs/apk/debug", "apk", "apk", "debug")
+    registerOutputExport("assembleRelease", "outputs/apk/release", "apk", "apk", "release")
+    registerOutputExport("bundleDebug", "outputs/bundle/debug", "aab", "aab", "debug")
+    registerOutputExport("bundleRelease", "outputs/bundle/release", "aab", "aab", "release")
 }

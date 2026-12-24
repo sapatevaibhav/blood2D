@@ -32,6 +32,7 @@ class FrameState {
  */
 data class DecodedAseprite(
     val stripWidth: Int,
+    val frameWidth: Int,
     val height: Int,
     val frameCount: Int,
     val frameDurationMs: Int,
@@ -55,7 +56,7 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 5
+    const val EXPECTED_ABI_VERSION: Int = 6
 
     init {
         System.loadLibrary("blood_game")
@@ -69,6 +70,15 @@ object BloodBridge {
     @JvmStatic external fun nativeUpdate(deltaSeconds: Float)
     @JvmStatic external fun nativeTouch(action: Int, pointerId: Int, x: Float, y: Float)
     @JvmStatic external fun nativeSetStressCount(count: Int)
+    @JvmStatic external fun nativeRegisterAsset(
+        slot: Int,
+        pathBytes: ByteArray,
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        frameDurationMs: Int,
+        loopMode: Int,
+    ): Int
     @JvmStatic external fun nativeDecodeAseprite(aseBytes: ByteArray, outMeta: IntArray): ByteArray?
     @JvmStatic external fun nativeSnapshot(outFloats: FloatArray, outInts: IntArray)
     @JvmStatic external fun nativeRenderCommands(outFloats: FloatArray, outInts: IntArray): Int
@@ -76,13 +86,36 @@ object BloodBridge {
     @JvmStatic external fun nativeResume()
     @JvmStatic external fun nativeShutdown()
 
+    fun registerAsset(
+        path: String,
+        slot: Int,
+        width: Int,
+        height: Int,
+        frameCount: Int = 1,
+        frameDurationMs: Int = 0,
+        loopMode: Int = 0,
+    ): Int {
+        return nativeRegisterAsset(
+            slot,
+            path.toByteArray(Charsets.UTF_8),
+            width,
+            height,
+            frameCount,
+            frameDurationMs,
+            loopMode,
+        )
+    }
+
     fun decodeAseprite(aseBytes: ByteArray): DecodedAseprite? {
         val meta = IntArray(5)
         val rgba = nativeDecodeAseprite(aseBytes, meta) ?: return null
+        val stripW = meta[0]
+        val frames = meta[2]
         return DecodedAseprite(
-            stripWidth = meta[0],
+            stripWidth = stripW,
+            frameWidth = if (frames > 0) stripW / frames else stripW,
             height = meta[1],
-            frameCount = meta[2],
+            frameCount = frames,
             frameDurationMs = meta[3],
             loopMode = meta[4],
             rgba = rgba,

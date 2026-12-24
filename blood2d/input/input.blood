@@ -32,10 +32,121 @@ pub struct TouchEvent {
     pub y: f32 = 0.0
 }
 
+pub const MAX_POINTERS: u64 = 4
+
+/// Tracks one active touch pointer with initial press position for drag/swipe handling.
+@repr(C) @derive(Copy)
+pub struct PointerState {
+    pub active: u32 = 0
+    pub id: i32 = -1
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub start_x: f32 = 0.0
+    pub start_y: f32 = 0.0
+}
+
+/// Fixed-capacity multi-touch pointer tracker (up to 4 simultaneous pointers, zero allocation).
+@repr(C) @derive(Copy)
+pub struct TouchTracker {
+    pub pointers: [PointerState; 4] = [
+        PointerState {}, PointerState {}, PointerState {}, PointerState {},
+    ]
+}
+
+pub fn TouchTracker.apply(mut t: TouchTracker, action: i32, pointer_id: i32, x: f32, y: f32) {
+    let kind = touch_action_from_raw(action)
+    match kind {
+        .Down => {
+            let free_idx: u64 = MAX_POINTERS
+            for i in 0..MAX_POINTERS {
+                if t.pointers[i].active != 0 && t.pointers[i].id == pointer_id {
+                    t.pointers[i] = PointerState { active: 1, id: pointer_id, x, y, start_x: x, start_y: y }
+                    return
+                }
+                if free_idx == MAX_POINTERS && t.pointers[i].active == 0 {
+                    free_idx = i
+                }
+            }
+            if free_idx < MAX_POINTERS {
+                t.pointers[free_idx] = PointerState { active: 1, id: pointer_id, x, y, start_x: x, start_y: y }
+            }
+        },
+        .Move => {
+            for i in 0..MAX_POINTERS {
+                if t.pointers[i].active != 0 && t.pointers[i].id == pointer_id {
+                    t.pointers[i].x = x
+                    t.pointers[i].y = y
+                    return
+                }
+            }
+        },
+        .Up => {
+            for i in 0..MAX_POINTERS {
+                if t.pointers[i].active != 0 && t.pointers[i].id == pointer_id {
+                    t.pointers[i] = PointerState {}
+                    return
+                }
+            }
+        },
+        .Cancel => {
+            for i in 0..MAX_POINTERS {
+                t.pointers[i] = PointerState {}
+            }
+        },
+        .Unknown => {},
+    }
+}
+
+pub fn TouchTracker.active_count(t: TouchTracker) -> u32 {
+    let n: u32 = 0
+    for i in 0..MAX_POINTERS {
+        if t.pointers[i].active != 0 {
+            n += 1
+        }
+    }
+    n
+}
+
+pub fn TouchTracker.find(t: TouchTracker, pointer_id: i32) -> PointerState {
+    for i in 0..MAX_POINTERS {
+        if t.pointers[i].active != 0 && t.pointers[i].id == pointer_id {
+            return t.pointers[i]
+        }
+    }
+    PointerState {}
+}
+
+pub fn TouchTracker.first_active(t: TouchTracker) -> PointerState {
+    for i in 0..MAX_POINTERS {
+        if t.pointers[i].active != 0 {
+            return t.pointers[i]
+        }
+    }
+    PointerState {}
+}
+
 test "touch action decoding matches android motion events" {
     assert touch_action_from_raw(0) is .Down
     assert touch_action_from_raw(1) is .Up
     assert touch_action_from_raw(2) is .Move
     assert touch_action_from_raw(3) is .Cancel
     assert touch_action_from_raw(99) is .Unknown
+}
+
+test "touch tracker handles simultaneous multi-touch drag, release, and cancel" {
+    let tr = TouchTracker {}
+    tr.apply(0, 10, 100.0, 200.0)
+    tr.apply(0, 20, 400.0, 500.0)
+    assert tr.active_count() == 2
+
+    tr.apply(2, 10, 150.0, 220.0)
+    let p10 = tr.find(10)
+    assert p10.active == 1 && p10.x == 150.0 && p10.y == 220.0 && p10.start_x == 100.0
+
+    tr.apply(1, 10, 150.0, 220.0)
+    assert tr.active_count() == 1
+    assert tr.first_active().id == 20
+
+    tr.apply(3, 0, 0.0, 0.0)
+    assert tr.active_count() == 0
 }

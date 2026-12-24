@@ -131,9 +131,7 @@ class SurfaceHost(
     private fun buildGlesView(context: Context): GLSurfaceView {
         val g = object : GLSurfaceView(context) {
             override fun onTouchEvent(event: MotionEvent): Boolean {
-                enqueueTouch(event) { action, ptr, x, y ->
-                    queueEvent { BloodBridge.nativeTouch(action, ptr, x, y) }
-                }
+                enqueueTouch(event)
                 return true
             }
 
@@ -156,9 +154,7 @@ class SurfaceHost(
 
         return object : SurfaceView(context) {
             override fun onTouchEvent(event: MotionEvent): Boolean {
-                enqueueTouch(event) { action, ptr, x, y ->
-                    pendingTouches.add(PendingTouch(action, ptr, x, y, event.eventTime))
-                }
+                enqueueTouch(event)
                 return true
             }
 
@@ -245,9 +241,11 @@ class SurfaceHost(
         val submitStart = System.nanoTime()
         while (true) {
             val t = pendingTouches.poll() ?: break
-            val lagMs = SystemClock.uptimeMillis() - t.eventUptimeMs
             BloodBridge.nativeTouch(t.action, t.pointerId, t.x, t.y)
-            Log.i(TAG, "Touch handled in Blood: lagMs=$lagMs ptr=${t.pointerId}")
+            if (t.action == MotionEvent.ACTION_DOWN) {
+                val lagMs = SystemClock.uptimeMillis() - t.eventUptimeMs
+                Log.i(TAG, "Touch handled in Blood: lagMs=$lagMs ptr=${t.pointerId}")
+            }
         }
         BloodBridge.nativeUpdate(dtSec)
         val cmdCount = BloodBridge.readDrawBatch(drawBatch)
@@ -269,11 +267,31 @@ class SurfaceHost(
         )
     }
 
-    private inline fun enqueueTouch(event: MotionEvent, dispatch: (Int, Int, Float, Float) -> Unit) {
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            val idx = event.actionIndex
-            dispatch(MotionEvent.ACTION_DOWN, event.getPointerId(idx), event.getX(idx), event.getY(idx))
+    private fun enqueueTouch(event: MotionEvent) {
+        val now = event.eventTime
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                pendingTouches.add(
+                    PendingTouch(MotionEvent.ACTION_DOWN, event.getPointerId(idx), event.getX(idx), event.getY(idx), now)
+                )
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    pendingTouches.add(
+                        PendingTouch(MotionEvent.ACTION_MOVE, event.getPointerId(i), event.getX(i), event.getY(i), now)
+                    )
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                pendingTouches.add(
+                    PendingTouch(MotionEvent.ACTION_UP, event.getPointerId(idx), event.getX(idx), event.getY(idx), now)
+                )
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                pendingTouches.add(PendingTouch(MotionEvent.ACTION_CANCEL, -1, 0f, 0f, now))
+            }
         }
     }
 

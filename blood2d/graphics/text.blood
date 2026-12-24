@@ -1,0 +1,192 @@
+namespace blood2d.graphics
+
+/// 5x7 bitmap glyph rows (bit 4 = leftmost pixel, bit 0 = rightmost pixel).
+/// Lowercase ASCII is folded to uppercase to keep the table compact and zero-allocation.
+priv fn glyph_rows(raw_ch: u8) -> [u8; 7] {
+    let ch = if raw_ch >= 97 && raw_ch <= 122 { raw_ch - 32 } else { raw_ch }
+    match ch {
+        48 => [14u8, 17, 19, 21, 25, 17, 14], // 0
+        49 => [4u8, 12, 4, 4, 4, 4, 14],      // 1
+        50 => [14u8, 17, 1, 6, 8, 16, 31],    // 2
+        51 => [30u8, 1, 1, 14, 1, 1, 30],     // 3
+        52 => [2u8, 6, 10, 18, 31, 2, 2],     // 4
+        53 => [31u8, 16, 30, 1, 1, 17, 14],   // 5
+        54 => [6u8, 8, 16, 30, 17, 17, 14],   // 6
+        55 => [31u8, 1, 2, 4, 8, 8, 8],       // 7
+        56 => [14u8, 17, 17, 14, 17, 17, 14], // 8
+        57 => [14u8, 17, 17, 15, 1, 2, 12],   // 9
+        65 => [14u8, 17, 17, 31, 17, 17, 17], // A
+        66 => [30u8, 17, 17, 30, 17, 17, 30], // B
+        67 => [14u8, 17, 16, 16, 16, 17, 14], // C
+        68 => [30u8, 17, 17, 17, 17, 17, 30], // D
+        69 => [31u8, 16, 16, 30, 16, 16, 31], // E
+        70 => [31u8, 16, 16, 30, 16, 16, 16], // F
+        71 => [14u8, 17, 16, 23, 17, 17, 15], // G
+        72 => [17u8, 17, 17, 31, 17, 17, 17], // H
+        73 => [14u8, 4, 4, 4, 4, 4, 14],      // I
+        74 => [7u8, 2, 2, 2, 18, 18, 12],     // J
+        75 => [17u8, 18, 20, 24, 20, 18, 17], // K
+        76 => [16u8, 16, 16, 16, 16, 16, 31], // L
+        77 => [17u8, 27, 21, 21, 17, 17, 17], // M
+        78 => [17u8, 25, 21, 19, 17, 17, 17], // N
+        79 => [14u8, 17, 17, 17, 17, 17, 14], // O
+        80 => [30u8, 17, 17, 30, 16, 16, 16], // P
+        81 => [14u8, 17, 17, 17, 21, 18, 13], // Q
+        82 => [30u8, 17, 17, 30, 20, 18, 17], // R
+        83 => [15u8, 16, 16, 14, 1, 1, 30],   // S
+        84 => [31u8, 4, 4, 4, 4, 4, 4],       // T
+        85 => [17u8, 17, 17, 17, 17, 17, 14], // U
+        86 => [17u8, 17, 17, 17, 17, 10, 4],  // V
+        87 => [17u8, 17, 17, 21, 21, 27, 17], // W
+        88 => [17u8, 17, 10, 4, 10, 17, 17],  // X
+        89 => [17u8, 17, 10, 4, 4, 4, 4],     // Y
+        90 => [31u8, 1, 2, 4, 8, 16, 31],     // Z
+        32 => [0u8, 0, 0, 0, 0, 0, 0],        // space
+        33 => [4u8, 4, 4, 4, 4, 0, 4],        // !
+        37 => [25u8, 25, 2, 4, 8, 19, 19],    // %
+        43 => [0u8, 4, 4, 31, 4, 4, 0],       // +
+        44 => [0u8, 0, 0, 0, 4, 4, 8],        // ,
+        45 => [0u8, 0, 0, 31, 0, 0, 0],       // -
+        46 => [0u8, 0, 0, 0, 0, 12, 12],      // .
+        47 => [1u8, 1, 2, 4, 8, 16, 16],      // /
+        58 => [0u8, 12, 12, 0, 12, 12, 0],    // :
+        61 => [0u8, 0, 31, 0, 31, 0, 0],      // =
+        63 => [14u8, 17, 1, 6, 4, 0, 4],      // ?
+        95 => [0u8, 0, 0, 0, 0, 0, 31],       // _
+        _  => [31u8, 17, 17, 17, 17, 17, 31], // box fallback
+    }
+}
+
+/// Returns the rendered pixel width of `text` at pixel scale `scale`.
+pub fn measure_text_width(text: [u8], scale: f32) -> f32 {
+    if text.len() == 0 || scale <= 0.0 {
+        return 0.0
+    }
+    (text.len().to_f32() * 6.0 - 1.0) * scale
+}
+
+/// Returns the rendered pixel height of one line of 5x7 bitmap text at `scale`.
+pub fn text_height(scale: f32) -> f32 {
+    if scale <= 0.0 { 0.0 } else { 7.0 * scale }
+}
+
+/// Emits run-length merged solid quads for `text` (works identically on Vulkan and GLES 3.0
+/// with zero font textures or shader changes). Returns the updated command count.
+pub fn draw_text(
+    mut out: [DrawCmd],
+    count: u64,
+    text: [u8],
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    if scale <= 0.0 || text.len() == 0 {
+        return count
+    }
+    let n = count
+    let advance = 6.0 * scale
+    let cursor_x = x
+
+    for ch in text {
+        let rows = glyph_rows(ch)
+        for ry in 0..7u64 {
+            let bits = rows[ry]
+            if bits == 0 {
+                continue
+            }
+            let col: u64 = 0
+            while col < 5 {
+                let shift = (4u64 - col).to_u8()
+                if ((bits >> shift) & 1u8) != 0 {
+                    let start = col
+                    while col < 5 && ((bits >> (4u64 - col).to_u8()) & 1u8) != 0 {
+                        col += 1
+                    }
+                    let span = (col - start).to_f32()
+                    let rect = blood2d.math.Rect.new(
+                        cursor_x + start.to_f32() * scale,
+                        y + ry.to_f32() * scale,
+                        span * scale,
+                        scale,
+                    )
+                    n = push_cmd(mut out, n, quad_cmd(rect, color))
+                } else {
+                    col += 1
+                }
+            }
+        }
+        cursor_x += advance
+    }
+    n
+}
+
+/// Emits horizontally centered 5x7 bitmap text around `center_x`.
+pub fn draw_text_centered(
+    mut out: [DrawCmd],
+    count: u64,
+    text: [u8],
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let w = measure_text_width(text, scale)
+    draw_text(mut out, count, text, center_x - w * 0.5, y, scale, color)
+}
+
+/// Formats and draws an unsigned integer without heap allocation.
+pub fn draw_u32(
+    mut out: [DrawCmd],
+    count: u64,
+    value: u32,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let buf: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let len: u64 = 0
+    if value == 0 {
+        buf[0] = 48u8
+        len = 1
+    } else {
+        let rev: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let v = value
+        while v > 0 && len < 10 {
+            rev[len] = (48u32 + (v % 10u32)).to_u8()
+            v /= 10u32
+            len += 1
+        }
+        for i in 0..len {
+            buf[i] = rev[len - 1 - i]
+        }
+    }
+    draw_text(mut out, count, buf[..len], x, y, scale, color)
+}
+
+test "bitmap text measures, run-length merges, and renders integers" {
+    let cmds: [DrawCmd; 64] = [
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+        DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {},
+    ]
+    assert measure_text_width("", 4.0) == 0.0
+    assert measure_text_width("AB", 2.0) == 22.0
+    assert text_height(3.0) == 21.0
+
+    // Space emits zero quads; 'T' has 1 horizontal bar (width 5) + 6 stem spans = 7 quads total.
+    let n_space = draw_text(mut cmds, 0, " ", 0.0, 0.0, 2.0, blood2d.math.Color.white())
+    assert n_space == 0
+    let n_t = draw_text(mut cmds, 0, "t", 10.0, 20.0, 2.0, blood2d.math.Color.white())
+    assert n_t == 7
+    assert cmds[0].w == 10.0 && cmds[0].h == 2.0 && cmds[0].tex_id == 0
+
+    let n_num = draw_u32(mut cmds, 0, 42, 0.0, 0.0, 2.0, blood2d.math.Color.white())
+    assert n_num > 0 && n_num < 32
+}

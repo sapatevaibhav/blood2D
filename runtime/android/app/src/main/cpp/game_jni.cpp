@@ -106,6 +106,46 @@ Java_dev_blood2d_poc_BloodBridge_nativeTouch(
     check_trap(env, "game_touch");
 }
 
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeRegisterAsset(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jint slot,
+    jbyteArray path_bytes,
+    jint width,
+    jint height,
+    jint frame_count,
+    jint frame_duration_ms,
+    jint loop_mode
+) {
+    if (path_bytes == nullptr || slot <= 0) {
+        return -1;
+    }
+    const jsize path_len = env->GetArrayLength(path_bytes);
+    if (path_len <= 0) {
+        return -1;
+    }
+    jbyte* path = env->GetByteArrayElements(path_bytes, nullptr);
+    if (path == nullptr) {
+        return -1;
+    }
+    const int32_t rc = game_register_asset(
+        static_cast<uint32_t>(slot),
+        reinterpret_cast<const uint8_t*>(path),
+        static_cast<size_t>(path_len),
+        width < 0 ? 0u : static_cast<uint32_t>(width),
+        height < 0 ? 0u : static_cast<uint32_t>(height),
+        frame_count <= 0 ? 1u : static_cast<uint32_t>(frame_count),
+        frame_duration_ms < 0 ? 0u : static_cast<uint32_t>(frame_duration_ms),
+        loop_mode < 0 ? 0u : static_cast<uint32_t>(loop_mode)
+    );
+    env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+    if (check_trap(env, "game_register_asset")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
 JNIEXPORT void JNICALL
 Java_dev_blood2d_poc_BloodBridge_nativeSetStressCount(
     JNIEnv* env,
