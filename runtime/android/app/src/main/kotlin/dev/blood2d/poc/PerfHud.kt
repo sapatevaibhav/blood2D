@@ -39,6 +39,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
     private var submitMaxMs = 0.0
     private var acquireSumMs = 0.0
     private var cpuRecSumMs = 0.0
+    private var gpuSumMs = 0.0
     private var lastUpdateMs = 0L
 
     fun attachTo(root: FrameLayout) {
@@ -76,6 +77,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
             if (submitMs > submitMaxMs) submitMaxMs = submitMs
             acquireSumMs += renderer.lastAcquireMs
             cpuRecSumMs += renderer.lastCpuRecordMs
+            gpuSumMs += renderer.lastGpuMs
         }
 
         val nowMs = SystemClock.uptimeMillis()
@@ -87,6 +89,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
         val subMax = submitMaxMs
         val acqAvg = acquireSumMs / frames
         val recAvg = cpuRecSumMs / frames
+        val gpuAvg = gpuSumMs / frames
         val fps = if (avgMs > 0.0) 1000.0 / avgMs else 0.0
         val draws = renderer.lastDrawCalls
         val backend = renderer.backendName
@@ -100,12 +103,13 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
                 "avgMs=${"%.2f".format(avgMs)} maxMs=${"%.2f".format(maxMs)} " +
                 "submitAvgMs=${"%.2f".format(subAvg)} submitMaxMs=${"%.2f".format(subMax)} " +
                 "vkAcquireMs=${"%.2f".format(acqAvg)} vkRecordMs=${"%.2f".format(recAvg)} " +
+                "vkGpuMs=${"%.2f".format(gpuAvg)} " +
                 "cmds=$cmdCount draws=$draws touches=$touches bounces=$bounces ticks=$ticks surfaces=$surfaceCount"
         )
 
         activity.runOnUiThread {
             val timingLine = if (useVulkan) {
-                "vk acquire: ${"%.2f".format(acqAvg)} ms  record+submit: ${"%.2f".format(recAvg)} ms\n"
+                "vk acq: ${"%.2f".format(acqAvg)}  rec: ${"%.2f".format(recAvg)}  gpu: ${"%.2f".format(gpuAvg)} ms\n"
             } else {
                 "cpu submit: ${"%.2f".format(subAvg)} ms avg  ${"%.2f".format(subMax)} ms max\n"
             }
@@ -124,6 +128,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
         submitMaxMs = 0.0
         acquireSumMs = 0.0
         cpuRecSumMs = 0.0
+        gpuSumMs = 0.0
         lastUpdateMs = nowMs
     }
 

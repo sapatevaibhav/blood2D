@@ -17,6 +17,7 @@ object VulkanNative {
     ): Int
     @JvmStatic external fun nativeLastAcquireMs(): Double
     @JvmStatic external fun nativeLastRecordSubmitMs(): Double
+    @JvmStatic external fun nativeLastGpuMs(): Double
     @JvmStatic external fun nativeDestroy()
 }
 
@@ -31,6 +32,8 @@ class VulkanRenderer : RendererBackend {
     override var lastAcquireMs: Double = 0.0
         private set
     override var lastCpuRecordMs: Double = 0.0
+        private set
+    override var lastGpuMs: Double = 0.0
         private set
 
     override fun attachSurface(surface: Surface, width: Int, height: Int): Boolean {
@@ -66,6 +69,7 @@ class VulkanRenderer : RendererBackend {
         )
         lastAcquireMs = VulkanNative.nativeLastAcquireMs()
         lastCpuRecordMs = VulkanNative.nativeLastRecordSubmitMs()
+        lastGpuMs = VulkanNative.nativeLastGpuMs()
     }
 
     override fun onSurfaceLost() {

@@ -11,6 +11,7 @@ priv const MAX_LIVES: u32 = 3
 priv const BASKET_PATH: str = "basket.aseprite"
 priv const GEM_PATH: str = "gem.aseprite"
 priv const HAZARD_PATH: str = "hazard.aseprite"
+priv const FONT_PATH: str = "font_8x16.png"
 
 @repr(C) @derive(Copy)
 pub struct FallingItem {
@@ -341,7 +342,26 @@ priv fn draw_named_sprite(
     }
 }
 
+priv fn draw_ui_text_centered(
+    font: blood2d.graphics.BitmapFont,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    text: [u8],
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    if font.valid() {
+        let fscale = scale * 0.68
+        font.draw_centered(mut out, count, text, center_x, y, fscale, color)
+    } else {
+        blood2d.graphics.draw_text_centered(mut out, count, text, center_x, y, scale, color)
+    }
+}
+
 priv fn draw_label_u32_centered(
+    font: blood2d.graphics.BitmapFont,
     mut out: [blood2d.graphics.DrawCmd],
     count: u64,
     label: [u8],
@@ -352,12 +372,22 @@ priv fn draw_label_u32_centered(
     label_color: blood2d.math.Color,
     value_color: blood2d.math.Color,
 ) -> u64 {
-    let lw = blood2d.graphics.measure_text_width(label, scale)
-    let dw = (u32_digit_count(value).to_f32() * 6.0 - 1.0) * scale
-    let gap = scale * 2.0
-    let start_x = center_x - (lw + gap + dw) * 0.5
-    let n = blood2d.graphics.draw_text(mut out, count, label, start_x, y, scale, label_color)
-    blood2d.graphics.draw_u32(mut out, n, value, start_x + lw + gap, y, scale, value_color)
+    if font.valid() {
+        let fscale = scale * 0.68
+        let lw = font.measure_width(label, fscale)
+        let dw = u32_digit_count(value).to_f32() * font.advance * fscale
+        let gap = fscale * 3.0
+        let start_x = center_x - (lw + gap + dw) * 0.5
+        let n = font.draw(mut out, count, label, start_x, y, fscale, label_color)
+        font.draw_u32(mut out, n, value, start_x + lw + gap, y, fscale, value_color)
+    } else {
+        let lw = blood2d.graphics.measure_text_width(label, scale)
+        let dw = (u32_digit_count(value).to_f32() * 6.0 - 1.0) * scale
+        let gap = scale * 2.0
+        let start_x = center_x - (lw + gap + dw) * 0.5
+        let n = blood2d.graphics.draw_text(mut out, count, label, start_x, y, scale, label_color)
+        blood2d.graphics.draw_u32(mut out, n, value, start_x + lw + gap, y, scale, value_color)
+    }
 }
 
 @overflow(wrap)
@@ -377,6 +407,7 @@ priv fn build_draw_commands(
     let basket = assets.find(BASKET_PATH)
     let gem = assets.find(GEM_PATH)
     let hazard = assets.find(HAZARD_PATH)
+    let font = blood2d.graphics.BitmapFont.ascii_grid(assets.find(FONT_PATH), 16, 6)
 
     let shake_x = if s.shake_time > 0.0 {
         let wave = (s.tick_count % 2)
@@ -403,7 +434,7 @@ priv fn build_draw_commands(
         n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(fx * s.width, sy, sz, sz), star_color))
     }
 
-    // 2. Floor rail and catcher shadow (batched with starfield on slot 0).
+    // 2. Floor rail, catcher shadow, and Playing life pips (all slot 0 before sprites/font).
     let floor_y = s.player_y + s.player_h - 8.0
     n = blood2d.graphics.push_cmd(
         mut out, n,
@@ -417,7 +448,26 @@ priv fn build_draw_commands(
         ),
     )
 
-    // 3. Falling gems & hazards (share atlas slot 1 with catcher for 1 sprite draw call).
+    let cx = s.width * 0.5
+    let title_scale = blood2d.math.clamp_f32(s.width / 115.0, 5.0, 10.0)
+    let ui_scale = blood2d.math.clamp_f32(s.width / 220.0, 3.5, 6.0)
+    let small_scale = blood2d.math.max_f32(2.5, ui_scale * 0.7)
+    let hud_y = s.height * 0.195
+    let scene = blood2d.scene.scene_from_u32(s.scene)
+
+    if scene is .Playing {
+        let pip_sz = 20.0
+        let pip_gap = 16.0
+        let total_w = MAX_LIVES.to_f32() * pip_sz + (MAX_LIVES - 1).to_f32() * pip_gap
+        let px0 = cx - total_w * 0.5
+        let py0 = hud_y + blood2d.graphics.text_height(ui_scale) + blood2d.graphics.text_height(small_scale) + 56.0
+        for i in 0..MAX_LIVES {
+            let pc = if i < s.lives { red } else { blood2d.math.Color.from_hex(0x1E293B, 1.0) }
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(px0 + i.to_f32() * (pip_sz + pip_gap), py0, pip_sz, pip_sz), pc))
+        }
+    }
+
+    // 3. Falling gems & hazards (share atlas slot 1 with catcher and custom BitmapFont).
     for i in 0..MAX_ITEMS {
         let item = s.items[i]
         if item.kind == ITEM_NONE { continue }
@@ -437,7 +487,39 @@ priv fn build_draw_commands(
         s.anim_time, cyan, p_tint,
     )
 
-    // 5. Burst particles.
+    // 5. Atlas-backed custom BitmapFont HUD & scene overlays (stays on slot 1 with sprites!).
+    if scene is .Menu {
+        let preview_sz = blood2d.math.clamp_f32(s.width * 0.14, 96.0, 168.0)
+        n = draw_named_sprite(mut out, n, gem, blood2d.math.Rect.new(cx - preview_sz * 1.15, s.height * 0.295, preview_sz, preview_sz), s.anim_time, green, white)
+        n = draw_named_sprite(mut out, n, hazard, blood2d.math.Rect.new(cx + preview_sz * 0.15, s.height * 0.295, preview_sz, preview_sz), s.anim_time, red, white)
+        if font.valid() {
+            let shadow_c = blood2d.math.Color.rgba(0.0, 0.0, 0.0, 0.65)
+            let tw = font.measure_width("GEM CATCHER", title_scale * 0.72)
+            n = font.draw_shadowed(mut out, n, "GEM CATCHER", cx - tw * 0.5, s.height * 0.415, title_scale * 0.72, cyan, shadow_c, 5.0)
+        } else {
+            n = draw_ui_text_centered(font, mut out, n, "GEM CATCHER", cx, s.height * 0.42, title_scale, cyan)
+        }
+        n = draw_ui_text_centered(font, mut out, n, "Catch green, dodge red", cx, s.height * 0.488, small_scale * 1.05, slate)
+        let blink = ((s.anim_time * 2.4).to_u32() % 2) == 0
+        let prompt_c = if blink { green } else { muted }
+        n = draw_ui_text_centered(font, mut out, n, "TAP TO PLAY", cx, s.height * 0.60, ui_scale, prompt_c)
+    } else if scene is .Playing {
+        n = draw_label_u32_centered(font, mut out, n, "SCORE:", s.score, cx, hud_y, ui_scale, slate, green)
+        n = draw_label_u32_centered(font, mut out, n, "BEST:", s.best_score, cx, hud_y + blood2d.graphics.text_height(ui_scale) + 26.0, small_scale, muted, slate)
+    } else if scene is .GameOver {
+        let panel_h = s.height * 0.30
+        let panel_y = s.height * 0.35
+        n = blood2d.graphics.push_cmd(
+            mut out, n,
+            blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.width * 0.08, panel_y, s.width * 0.84, panel_h), blood2d.math.Color.rgba(0.05, 0.07, 0.10, 0.88)),
+        )
+        n = draw_ui_text_centered(font, mut out, n, "GAME OVER", cx, panel_y + 44.0, title_scale * 0.9, red)
+        n = draw_label_u32_centered(font, mut out, n, "SCORE:", s.score, cx, panel_y + 150.0, ui_scale, slate, green)
+        n = draw_label_u32_centered(font, mut out, n, "BEST:", s.best_score, cx, panel_y + 220.0, small_scale, muted, slate)
+        n = draw_ui_text_centered(font, mut out, n, "TAP TO RETRY", cx, panel_y + panel_h - 88.0, ui_scale * 0.85, cyan)
+    }
+
+    // 6. Burst particles.
     for i in 0..MAX_PARTICLES {
         let p = s.particles[i]
         if p.life <= 0.0 { continue }
@@ -453,57 +535,13 @@ priv fn build_draw_commands(
         )
     }
 
-    // 6. Red edge flash on damage.
+    // 7. Red edge flash on damage.
     if s.hit_flash > 0.0 {
         let fa = s.hit_flash * 0.9
         n = blood2d.graphics.push_cmd(
             mut out, n,
             blood2d.graphics.quad_cmd(blood2d.math.Rect.new(0.0, 0.0, s.width, s.height), blood2d.math.Color.with_alpha(red, fa)),
         )
-    }
-
-    // 7. Pure-Blood bitmap HUD & scene overlays.
-    let cx = s.width * 0.5
-    let title_scale = blood2d.math.clamp_f32(s.width / 115.0, 5.0, 10.0)
-    let ui_scale = blood2d.math.clamp_f32(s.width / 220.0, 3.5, 6.0)
-    let small_scale = blood2d.math.max_f32(2.5, ui_scale * 0.7)
-    let scene = blood2d.scene.scene_from_u32(s.scene)
-
-    if scene is .Menu {
-        let preview_sz = blood2d.math.clamp_f32(s.width * 0.14, 96.0, 168.0)
-        n = draw_named_sprite(mut out, n, gem, blood2d.math.Rect.new(cx - preview_sz * 1.15, s.height * 0.30, preview_sz, preview_sz), s.anim_time, green, white)
-        n = draw_named_sprite(mut out, n, hazard, blood2d.math.Rect.new(cx + preview_sz * 0.15, s.height * 0.30, preview_sz, preview_sz), s.anim_time, red, white)
-        n = blood2d.graphics.draw_text_centered(mut out, n, "GEM CATCHER", cx, s.height * 0.42, title_scale, cyan)
-        n = blood2d.graphics.draw_text_centered(mut out, n, "CATCH GREEN", cx, s.height * 0.49, small_scale, green)
-        n = blood2d.graphics.draw_text_centered(mut out, n, "DODGE RED", cx, s.height * 0.525, small_scale, red)
-        let blink = ((s.anim_time * 2.4).to_u32() % 2) == 0
-        let prompt_c = if blink { slate } else { muted }
-        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP TO PLAY", cx, s.height * 0.62, ui_scale, prompt_c)
-    } else if scene is .Playing {
-        let hud_y = s.height * 0.195
-        n = draw_label_u32_centered(mut out, n, "SCORE:", s.score, cx, hud_y, ui_scale, slate, green)
-        n = draw_label_u32_centered(mut out, n, "BEST:", s.best_score, cx, hud_y + blood2d.graphics.text_height(ui_scale) + 18.0, small_scale, muted, slate)
-        // Lives indicator pips centered below BEST.
-        let pip_sz = 20.0
-        let pip_gap = 16.0
-        let total_w = MAX_LIVES.to_f32() * pip_sz + (MAX_LIVES - 1).to_f32() * pip_gap
-        let px0 = cx - total_w * 0.5
-        let py0 = hud_y + blood2d.graphics.text_height(ui_scale) + blood2d.graphics.text_height(small_scale) + 38.0
-        for i in 0..MAX_LIVES {
-            let pc = if i < s.lives { red } else { blood2d.math.Color.from_hex(0x1E293B, 1.0) }
-            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(px0 + i.to_f32() * (pip_sz + pip_gap), py0, pip_sz, pip_sz), pc))
-        }
-    } else if scene is .GameOver {
-        let panel_h = s.height * 0.30
-        let panel_y = s.height * 0.35
-        n = blood2d.graphics.push_cmd(
-            mut out, n,
-            blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.width * 0.08, panel_y, s.width * 0.84, panel_h), blood2d.math.Color.rgba(0.05, 0.07, 0.10, 0.88)),
-        )
-        n = blood2d.graphics.draw_text_centered(mut out, n, "GAME OVER", cx, panel_y + 44.0, title_scale * 0.9, red)
-        n = draw_label_u32_centered(mut out, n, "SCORE:", s.score, cx, panel_y + 150.0, ui_scale, slate, green)
-        n = draw_label_u32_centered(mut out, n, "BEST:", s.best_score, cx, panel_y + 220.0, small_scale, muted, slate)
-        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP TO RETRY", cx, panel_y + panel_h - 88.0, ui_scale * 0.85, cyan)
     }
 
     n.to_u32()

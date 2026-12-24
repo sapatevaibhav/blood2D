@@ -105,7 +105,7 @@ Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, 
 | `blood2d/input` | Android `MotionEvent` decoding + 4-pointer `TouchTracker` (`Down`/`Move`/`Up`/`Cancel`) |
 | `blood2d/scene` | `SceneKind` lifecycle enum (`Menu`, `Playing`, `Paused`, `GameOver`) |
 | `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v7) |
-| `blood2d/graphics` | `@repr(C)` `DrawCmd` sprite/quad batcher, strip UVs, and run-length 5×7 bitmap text/HUD (`draw_text`, `draw_u32`) |
+| `blood2d/graphics` | `@repr(C)` `DrawCmd` sprite/quad batcher, strip UVs, built-in 5×7 HUD (`draw_text`, `draw_u32`), and atlas-backed `BitmapFont` (ASCII grid, `\n`, drop shadows) |
 | `blood2d/animation` | `LoopMode` (`Forward`, `Reverse`, `PingPong`) and `Clip.sample()` |
 | `blood2d/audio` | One-shot `SFX_*` event bitmask (`trigger`, `has`, `drain`) |
 | `blood2d/assets` | Image sniffer, pure-Blood Aseprite parser with zlib decompression, `ShelfPacker` atlas builder (`blit_rgba_into`), and 64-entry `AssetTable` with atlas UV sub-rects (`frame_uv`) |
@@ -120,6 +120,16 @@ Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, 
 </p>
 
 See [docs/vulkan-evaluation.md](docs/vulkan-evaluation.md) for measured Vulkan vs GLES 3.0 numbers and caveats.
+
+## Blood2D vs Godot 4.8
+
+<p align="center">
+  <a href="docs/benchmark-vs-godot.md">
+    <img src="assets/benchmark-vs-godot.svg" width="840" alt="Blood2D vs Godot 4.8 benchmark: 10.6x smaller APK (2.3 MiB vs 24.7 MiB), 61% less total RAM (101.4 MiB vs 261.1 MiB), 14.9x smaller native heap, 3.2x faster cold start to ready, both locked at 120 FPS. Click for full report.">
+  </a>
+</p>
+
+<p align="center"><sub>Click the chart to open <a href="docs/benchmark-vs-godot.md">docs/benchmark-vs-godot.md</a> (full methodology, raw metrics, and caveats).</sub></p>
 
 ## Repository layout
 
@@ -150,8 +160,9 @@ This project is actively **work in progress**. Known gaps today:
 - [x] Pure-Blood 5×7 bitmap text & numeric HUD primitives (`draw_text`, `draw_u32`)
 - [x] Full playable sample game (`examples/gem-catcher`: 3 Aseprite assets, collision, scoring, scenes, SFX, multi-touch)
 - [x] Shelf-packed sprite atlas & per-asset UV sub-rects (ABI v7, 64 named assets)
-- [ ] Custom font/SDF text support
-- [ ] Vulkan validation-layer checks & GPU timestamp queries
+- [x] Vulkan GPU timestamp queries (`vkGpuMs`) & opportunistic debug validation-layer hook
+- [x] Custom atlas-backed `BitmapFont` rendering (`blood2d/graphics/font.blood`)
+- [ ] SDF text & active `VK_LAYER_KHRONOS_validation` run
 - [ ] Non-Adreno device benchmarks & release-mode APK profiling
 
 ## Contributing & License

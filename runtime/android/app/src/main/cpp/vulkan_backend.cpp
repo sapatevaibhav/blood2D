@@ -71,9 +71,17 @@ struct VkState {
     uint32_t frame_index = 0;
 
     VkTexture textures[kMaxTextureSlots]{};
+    VkQueryPool query_pool = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT debug_messenger = VK_NULL_HANDLE;
+    double timestamp_period_ns = 0.0;
+    uint32_t ts_valid_bits = 0;
+    bool ts_enabled = false;
+    bool ts_primed[kFramesInFlight]{};
+    bool validation_enabled = false;
     int32_t last_draw_calls = 0;
     double last_acquire_ms = 0.0;
     double last_record_submit_ms = 0.0;
+    double last_gpu_ms = 0.0;
     bool initialized = false;
     bool surface_ready = false;
     char device_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]{};
@@ -607,6 +615,7 @@ void destroy_all() {
             if (g_vk.render_done[i]) vkDestroySemaphore(g_vk.device, g_vk.render_done[i], nullptr);
             if (g_vk.in_flight[i]) vkDestroyFence(g_vk.device, g_vk.in_flight[i], nullptr);
         }
+        if (g_vk.query_pool) vkDestroyQueryPool(g_vk.device, g_vk.query_pool, nullptr);
         if (g_vk.cmd_pool) vkDestroyCommandPool(g_vk.device, g_vk.cmd_pool, nullptr);
         if (g_vk.sampler) vkDestroySampler(g_vk.device, g_vk.sampler, nullptr);
         if (g_vk.desc_pool) vkDestroyDescriptorPool(g_vk.device, g_vk.desc_pool, nullptr);
@@ -614,10 +623,56 @@ void destroy_all() {
         vkDestroyDevice(g_vk.device, nullptr);
     }
     if (g_vk.surface && g_vk.instance) vkDestroySurfaceKHR(g_vk.instance, g_vk.surface, nullptr);
+    if (g_vk.debug_messenger && g_vk.instance) {
+        auto destroy_fn = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(g_vk.instance, "vkDestroyDebugUtilsMessengerEXT"));
+        if (destroy_fn) destroy_fn(g_vk.instance, g_vk.debug_messenger, nullptr);
+    }
     if (g_vk.instance) vkDestroyInstance(g_vk.instance, nullptr);
     if (g_vk.window) ANativeWindow_release(g_vk.window);
     g_vk = VkState{};
 }
+
+#ifndef NDEBUG
+VKAPI_ATTR VkBool32 VKAPI_CALL debug_utils_callback(
+    VkDebugUtilsMessageSeverityFlagBitsEXT severity,
+    VkDebugUtilsMessageTypeFlagsEXT /* type */,
+    const VkDebugUtilsMessengerCallbackDataEXT* data,
+    void* /* user_data */
+) {
+    const int prio = (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+        ? ANDROID_LOG_ERROR
+        : (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT ? ANDROID_LOG_WARN : ANDROID_LOG_INFO);
+    __android_log_print(prio, "Blood2DVKVal", "%s", data && data->pMessage ? data->pMessage : "(null)");
+    return VK_FALSE;
+}
+
+bool has_instance_layer(const char* name) {
+    uint32_t count = 0;
+    vkEnumerateInstanceLayerProperties(&count, nullptr);
+    if (count == 0) return false;
+    VkLayerProperties props[64]{};
+    if (count > 64) count = 64;
+    vkEnumerateInstanceLayerProperties(&count, props);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (strcmp(props[i].layerName, name) == 0) return true;
+    }
+    return false;
+}
+
+bool has_instance_extension(const char* name) {
+    uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    if (count == 0) return false;
+    VkExtensionProperties props[64]{};
+    if (count > 64) count = 64;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, props);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (strcmp(props[i].extensionName, name) == 0) return true;
+    }
+    return false;
+}
+#endif
 
 void put_vert(float* dst, uint32_t off, float x, float y, float u, float v, float r, float g, float b, float a) {
     dst[off + 0] = x; dst[off + 1] = y;
@@ -640,16 +695,56 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
     ai.pApplicationName = "Blood2D";
     ai.apiVersion = VK_API_VERSION_1_1;
 
-    const char* inst_exts[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    const char* inst_exts[3] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, nullptr};
+    uint32_t inst_ext_count = 2;
+    const char* inst_layers[1] = {nullptr};
+    uint32_t inst_layer_count = 0;
+
+#ifndef NDEBUG
+    bool use_debug_utils = false;
+    constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
+    if (has_instance_layer(kValidationLayer)) {
+        inst_layers[inst_layer_count++] = kValidationLayer;
+        g_vk.validation_enabled = true;
+        if (has_instance_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+            inst_exts[inst_ext_count++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+            use_debug_utils = true;
+        }
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan validation layer enabled (%s)", kValidationLayer);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan validation layer unavailable (%s not installed)", kValidationLayer);
+    }
+#endif
+
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ici.pApplicationInfo = &ai;
-    ici.enabledExtensionCount = 2;
+    ici.enabledExtensionCount = inst_ext_count;
     ici.ppEnabledExtensionNames = inst_exts;
+    ici.enabledLayerCount = inst_layer_count;
+    ici.ppEnabledLayerNames = inst_layer_count > 0 ? inst_layers : nullptr;
     if (vkCreateInstance(&ici, nullptr, &g_vk.instance) != VK_SUCCESS) {
         destroy_all();
         return JNI_FALSE;
     }
+
+#ifndef NDEBUG
+    if (use_debug_utils) {
+        auto create_fn = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(g_vk.instance, "vkCreateDebugUtilsMessengerEXT"));
+        if (create_fn) {
+            VkDebugUtilsMessengerCreateInfoEXT dmi{};
+            dmi.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+            dmi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT
+                | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            dmi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT
+                | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT
+                | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+            dmi.pfnUserCallback = debug_utils_callback;
+            create_fn(g_vk.instance, &dmi, nullptr, &g_vk.debug_messenger);
+        }
+    }
+#endif
 
     VkAndroidSurfaceCreateInfoKHR asci{};
     asci.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
@@ -682,6 +777,7 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
             if ((qprops[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
                 g_vk.phys = gpus[i];
                 g_vk.queue_family = q;
+                g_vk.ts_valid_bits = qprops[q].timestampValidBits;
                 found = true;
                 break;
             }
@@ -696,6 +792,7 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
     vkGetPhysicalDeviceProperties(g_vk.phys, &props);
     strncpy(g_vk.device_name, props.deviceName, sizeof(g_vk.device_name) - 1);
     g_vk.api_version = props.apiVersion;
+    g_vk.timestamp_period_ns = static_cast<double>(props.limits.timestampPeriod);
 
     float qprio = 1.0f;
     VkDeviceQueueCreateInfo qci{};
@@ -761,6 +858,23 @@ Java_dev_blood2d_poc_VulkanNative_nativeInit(JNIEnv* env, jclass /* clazz */, jo
     if (vkCreateCommandPool(g_vk.device, &cpi, nullptr, &g_vk.cmd_pool) != VK_SUCCESS) {
         destroy_all();
         return JNI_FALSE;
+    }
+
+    if (g_vk.timestamp_period_ns > 0.0 && g_vk.ts_valid_bits > 0) {
+        VkQueryPoolCreateInfo qpi{};
+        qpi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qpi.queryCount = kFramesInFlight * 2;
+        if (vkCreateQueryPool(g_vk.device, &qpi, nullptr, &g_vk.query_pool) == VK_SUCCESS) {
+            g_vk.ts_enabled = true;
+            __android_log_print(
+                ANDROID_LOG_INFO, kTag,
+                "Vulkan GPU timestamps enabled (period=%.2f ns, validBits=%u)",
+                g_vk.timestamp_period_ns, g_vk.ts_valid_bits);
+        }
+    }
+    if (!g_vk.ts_enabled) {
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan GPU timestamps unavailable on this device");
     }
 
     const VkDeviceSize vbo_size = static_cast<VkDeviceSize>(kMaxCommands) * kVertsPerQuad * kFloatsPerVert * sizeof(float);
@@ -844,6 +958,19 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     const uint32_t fidx = g_vk.frame_index;
     const double t_acq_start = now_ms();
     vkWaitForFences(g_vk.device, 1, &g_vk.in_flight[fidx], VK_TRUE, UINT64_MAX);
+    if (g_vk.ts_enabled && g_vk.ts_primed[fidx]) {
+        uint64_t ts[2]{0, 0};
+        const VkResult qr = vkGetQueryPoolResults(
+            g_vk.device, g_vk.query_pool, fidx * 2, 2,
+            sizeof(ts), ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+        if (qr == VK_SUCCESS) {
+            const uint64_t mask = (g_vk.ts_valid_bits >= 64)
+                ? UINT64_MAX
+                : ((1ULL << g_vk.ts_valid_bits) - 1ULL);
+            const uint64_t delta = (ts[1] - ts[0]) & mask;
+            g_vk.last_gpu_ms = (static_cast<double>(delta) * g_vk.timestamp_period_ns) / 1000000.0;
+        }
+    }
 
     uint32_t img_idx = 0;
     VkResult acq = vkAcquireNextImageKHR(g_vk.device, g_vk.swapchain, UINT64_MAX, g_vk.img_avail[fidx], VK_NULL_HANDLE, &img_idx);
@@ -880,6 +1007,11 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr};
     vkBeginCommandBuffer(cb, &bi);
+
+    if (g_vk.ts_enabled) {
+        vkCmdResetQueryPool(cb, g_vk.query_pool, fidx * 2, 2);
+        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_vk.query_pool, fidx * 2);
+    }
 
     VkClearValue clear{};
     clear.color = {{0.059f, 0.067f, 0.082f, 1.0f}};
@@ -921,6 +1053,10 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     env->ReleaseIntArrayElements(cmd_ints, k, JNI_ABORT);
 
     vkCmdEndRenderPass(cb);
+    if (g_vk.ts_enabled) {
+        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_vk.query_pool, fidx * 2 + 1);
+        g_vk.ts_primed[fidx] = true;
+    }
     vkEndCommandBuffer(cb);
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -961,6 +1097,11 @@ Java_dev_blood2d_poc_VulkanNative_nativeLastAcquireMs(JNIEnv* /* env */, jclass 
 JNIEXPORT jdouble JNICALL
 Java_dev_blood2d_poc_VulkanNative_nativeLastRecordSubmitMs(JNIEnv* /* env */, jclass /* clazz */) {
     return g_vk.last_record_submit_ms;
+}
+
+JNIEXPORT jdouble JNICALL
+Java_dev_blood2d_poc_VulkanNative_nativeLastGpuMs(JNIEnv* /* env */, jclass /* clazz */) {
+    return g_vk.last_gpu_ms;
 }
 
 JNIEXPORT void JNICALL

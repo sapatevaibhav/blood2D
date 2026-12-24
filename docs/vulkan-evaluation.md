@@ -22,12 +22,19 @@ Both **OpenGL ES 3.0** (`Gles3Renderer.kt`) and **Vulkan 1.1+** (`vulkan_backend
 
 | Metric | GLES 3.0 | Vulkan 1.1 |
 | --- | --- | --- |
-| Cold launch | `311 ms` | `337 ms` |
+| Cold launch | `311 ms` | `337 ms` (ABI v7: `599 ms`) |
 | Steady FPS | `117.2–120.6` | `119.9–121.0` |
 | Avg frame delta | `8.29–8.53 ms` | `8.27–8.34 ms` |
-| CPU record+submit | `0.35–1.67 ms` | **`0.41–0.95 ms`** (`vkRecordMs`, ABI v5 split) |
+| CPU record+submit | `0.35–1.67 ms` | **`0.34–0.95 ms`** (`vkRecordMs`) |
+| GPU render pass (`vkGpuMs`) | N/A | **`0.92–1.15 ms`** (`period=52.08 ns`, `48-bit`) |
 | Total PSS (`meminfo`) | **`115,820 KB`** | `122,870 KB` (`images=6` swapchain) |
-| Graphics PSS | **`58,660 KB`** | `64,444 KB` |
+| Graphics PSS (`meminfo`) | **`58,660 KB`** | `64,444 KB` |
+
+### `gem-catcher` Menu (`400` commands, `3` draw calls, `64×64` atlas)
+
+- **`vkAcquireMs`:** `0.07–0.12 ms`
+- **`vkRecordMs`:** `0.47–0.75 ms`
+- **`vkGpuMs`:** **`0.17–0.19 ms`** (~2.2% of the `8.33 ms` 120 Hz budget)
 
 ## 2. vivo V2247 (`Adreno 610`, Android 15, 60 Hz)
 
@@ -49,4 +56,4 @@ Both **OpenGL ES 3.0** (`Gles3Renderer.kt`) and **Vulkan 1.1+** (`vulkan_backend
 2. **Vulkan is the right default** (`"renderer": "vulkan"` in `info.json`) for Android API 28+ devices: sub-millisecond CPU record+submit (`0.34–0.95 ms` even at 1,000 sprites), offline SPIR-V shaders via `glslc`, and `MAILBOX` low-latency presentation where supported.
 3. **GLES 3.0 remains valuable** as a compile-time fallback (`"renderer": "gles3"` or `"auto"`), using ~7–10 MB less Graphics PSS at 1,000 sprites on both devices because Vulkan swapchains allocate `5–6` images on Adreno.
 4. **`AAudio` degrades gracefully:** granted `8.0 ms` `LOW_LATENCY` on OnePlus CPH2793 and fell back cleanly to `40.0 ms` `NORMAL` on vivo V2247.
-5. **Still untested:** non-Adreno GPUs (Mali, PowerVR, Xclipse), Vulkan validation layers, GPU timestamp queries, and release-mode APK profiling.
+5. **Still untested:** non-Adreno GPUs (Mali, PowerVR, Xclipse), active `VK_LAYER_KHRONOS_validation` runs (the debug-only hook is wired in `vulkan_backend.cpp` and activates automatically when the layer is installed/bundled), and release-mode APK profiling.

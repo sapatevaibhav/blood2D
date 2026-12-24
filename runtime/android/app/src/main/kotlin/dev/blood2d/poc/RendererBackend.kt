@@ -15,6 +15,7 @@ interface RendererBackend {
     val lastDrawCalls: Int
     val lastAcquireMs: Double get() = 0.0
     val lastCpuRecordMs: Double get() = 0.0
+    val lastGpuMs: Double get() = 0.0
 
     fun attachSurface(surface: Surface, width: Int, height: Int): Boolean = true
     fun onSurfaceCreated()
