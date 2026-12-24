@@ -4,9 +4,17 @@ pub const CMD_QUAD: u32 = 0
 pub const CMD_SPRITE: u32 = 1
 pub const CMD_SDF: u32 = 2
 
+/// DrawCmd flag: atlas sub-rect is stored rotated 90° clockwise (renderer remaps UV corners).
+pub const UV_FLAG_ROTATED_CW: u32 = 1
+/// DrawCmd flag: mirror texture horizontally.
+pub const UV_FLAG_FLIP_X: u32 = 2
+/// DrawCmd flag: mirror texture vertically.
+pub const UV_FLAG_FLIP_Y: u32 = 4
+
 /// Fixed-layout GPU draw command transferred in batches across the C ABI (one JNI call/frame).
 /// tex_id == 0 draws a solid colored quad; tex_id > 0 samples texture slot `tex_id` with (u0,v0)-(u1,v1).
 /// `rotation` is radians clockwise in screen space around normalized pivot `(pivot_x, pivot_y)`.
+/// `flags` carries UV orientation bits (`UV_FLAG_*`).
 @repr(C) @derive(Copy)
 pub struct DrawCmd {
     pub x: f32 = 0.0
@@ -26,6 +34,7 @@ pub struct DrawCmd {
     pub pivot_y: f32 = 0.5
     pub tex_id: u32 = 0
     pub kind: u32 = 0
+    pub flags: u32 = 0
 }
 
 pub fn quad_cmd(rect: blood2d.math.Rect, color: blood2d.math.Color) -> DrawCmd {
@@ -47,6 +56,7 @@ pub fn quad_cmd(rect: blood2d.math.Rect, color: blood2d.math.Color) -> DrawCmd {
         pivot_y: 0.5,
         tex_id: 0,
         kind: CMD_QUAD,
+        flags: 0,
     }
 }
 
@@ -89,6 +99,7 @@ pub fn sprite_cmd(
         pivot_y: 0.5,
         tex_id,
         kind: CMD_SPRITE,
+        flags: 0,
     }
 }
 
@@ -108,6 +119,51 @@ pub fn sprite_cmd_ex(
         pivot_y,
         ..sprite_cmd(tex_id, rect, uv, tint)
     }
+}
+
+/// Draws a manifest-packed asset frame. `rect` is the full untrimmed destination rectangle;
+/// the draw quad is inset to the trimmed region and marked with atlas rotation flags.
+pub fn sprite_frame_cmd(
+    entry: blood2d.assets.AssetEntry,
+    frame: blood2d.assets.FrameInfo,
+    rect: blood2d.math.Rect,
+    tint: blood2d.math.Color,
+) -> DrawCmd {
+    sprite_frame_cmd_ex(entry, frame, rect, tint, 0.0, 0.5, 0.5, false, false)
+}
+
+/// Draws a manifest-packed frame with rotation around the untrimmed rect pivot and optional flipping.
+pub fn sprite_frame_cmd_ex(
+    entry: blood2d.assets.AssetEntry,
+    frame: blood2d.assets.FrameInfo,
+    rect: blood2d.math.Rect,
+    tint: blood2d.math.Color,
+    rotation: f32,
+    pivot_x: f32,
+    pivot_y: f32,
+    flip_x: bool,
+    flip_y: bool,
+) -> DrawCmd {
+    let fw = if entry.width > 0 { entry.width.to_f32() } else { 1.0 }
+    let fh = if entry.height > 0 { entry.height.to_f32() } else { 1.0 }
+    let tw = if frame.w > 0.0 { frame.w } else { fw }
+    let th = if frame.h > 0.0 { frame.h } else { fh }
+    let sx = rect.w / fw
+    let sy = rect.h / fh
+    let dx = rect.x + frame.x * sx
+    let dy = rect.y + frame.y * sy
+    let dw = tw * sx
+    let dh = th * sy
+    let pivot_screen_x = rect.x + rect.w * pivot_x
+    let pivot_screen_y = rect.y + rect.h * pivot_y
+    let px = if dw > 0.0 { (pivot_screen_x - dx) / dw } else { 0.5 }
+    let py = if dh > 0.0 { (pivot_screen_y - dy) / dh } else { 0.5 }
+    let flags = (frame.flags & blood2d.assets.FRAME_FLAG_ROTATED_CW)
+        | (if flip_x { UV_FLAG_FLIP_X } else { 0u32 })
+        | (if flip_y { UV_FLAG_FLIP_Y } else { 0u32 })
+    let uv = blood2d.math.Rect.new(frame.u0, frame.v0, frame.u1 - frame.u0, frame.v1 - frame.v0)
+    let base = sprite_cmd_ex(entry.slot, blood2d.math.Rect.new(dx, dy, dw, dh), uv, tint, rotation, px, py)
+    DrawCmd { flags, ..base }
 }
 
 /// Draw command sampled as a Signed Distance Field (smooth anti-aliased scaling via `fwidth`).
@@ -132,6 +188,7 @@ pub fn sdf_cmd(
         a: tint.a,
         tex_id,
         kind: CMD_SDF,
+        flags: 0,
     }
 }
 
@@ -169,5 +226,18 @@ test "draw command batching and strip uv computation" {
     assert cmds[1].u1 == 0.5
     let rot = sprite_cmd_ex(1, blood2d.math.Rect.new(0.0, 0.0, 16.0, 16.0), uv, blood2d.math.Color.white(), 1.5, 0.5, 0.5)
     assert rot.rotation == 1.5 && rot.pivot_x == 0.5
-    assert std.mem.size_of<DrawCmd>() == 68
+    assert std.mem.size_of<DrawCmd>() == 72
+}
+
+test "trimmed and rotated frames inset the draw quad and carry uv flags" {
+    let table = blood2d.assets.AssetTable {}
+    assert table.register_frame("hero.aseprite", 1, 32, 32, 1, 100, 0, 0, 0.25, 0.5, 0.75, 1.0, 4.0, 8.0, 16.0, 12.0, blood2d.assets.FRAME_FLAG_ROTATED_CW) == 0
+    let hero = table.find("hero.aseprite")
+    let frame = table.frame_info(hero, 0)
+    let rect = blood2d.math.Rect.new(100.0, 200.0, 64.0, 64.0)
+    let cmd = sprite_frame_cmd_ex(hero, frame, rect, blood2d.math.Color.white(), 0.0, 0.5, 0.5, true, false)
+    assert cmd.x == 108.0 && cmd.y == 216.0 && cmd.w == 32.0 && cmd.h == 24.0
+    assert (cmd.flags & UV_FLAG_ROTATED_CW) != 0 && (cmd.flags & UV_FLAG_FLIP_X) != 0
+    assert cmd.pivot_x == 0.75 && cmd.pivot_y == 0.6666667
+    assert cmd.u0 == 0.25 && cmd.u1 == 0.75
 }

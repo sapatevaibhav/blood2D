@@ -1,6 +1,6 @@
 namespace gem_catcher
 
-pub const ABI_VERSION: u32 = 8
+pub const ABI_VERSION: u32 = 9
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 priv const MAX_ITEMS: u64 = 12
@@ -318,6 +318,7 @@ priv fn sim_touch(mut s: GameState, action: i32, pointer_id: i32, sx: f32, sy: f
 }
 
 priv fn draw_named_sprite(
+    assets: blood2d.assets.AssetTable,
     mut out: [blood2d.graphics.DrawCmd],
     count: u64,
     entry: blood2d.assets.AssetEntry,
@@ -329,11 +330,11 @@ priv fn draw_named_sprite(
 ) -> u64 {
     if entry.slot > 0 {
         let idx = entry.clip().sample(time_s)
-        let uv = entry.frame_uv(idx)
+        let frame = assets.frame_info(entry, idx)
         let cmd = if rotation == 0.0 {
-            blood2d.graphics.sprite_cmd(entry.slot, rect, uv, tint)
+            blood2d.graphics.sprite_frame_cmd(entry, frame, rect, tint)
         } else {
-            blood2d.graphics.sprite_cmd_ex(entry.slot, rect, uv, tint, rotation, 0.5, 0.5)
+            blood2d.graphics.sprite_frame_cmd_ex(entry, frame, rect, tint, rotation, 0.5, 0.5, false, false)
         }
         blood2d.graphics.push_cmd(mut out, count, cmd)
     } else {
@@ -379,7 +380,7 @@ priv fn draw_label_u32_centered(
     if font.valid() {
         let fscale = scale * 0.29
         let lw = font.measure_width(label, fscale)
-        let dw = u32_digit_count(value).to_f32() * font.advance * fscale
+        let dw = u32_digit_count(value).to_f32() * font.advance_for(48u8) * fscale
         let gap = fscale * 5.0
         let start_x = center_x - (lw + gap + dw) * 0.5
         let n = font.draw(mut out, count, label, start_x, y, fscale, label_color)
@@ -411,7 +412,7 @@ priv fn build_draw_commands(
     let basket = assets.find(BASKET_PATH)
     let gem = assets.find(GEM_PATH)
     let hazard = assets.find(HAZARD_PATH)
-    let font = blood2d.graphics.BitmapFont.sdf_ascii_grid(assets.find(FONT_PATH), 16, 6, 0.54)
+    let font = blood2d.graphics.BitmapFont.from_assets(assets, FONT_PATH)
     let vis = s.viewport.visible_rect()
     let safe = s.viewport.safe_rect()
 
@@ -476,17 +477,17 @@ priv fn build_draw_commands(
         if item.kind == ITEM_NONE { continue }
         let rect = s.camera.world_rect_to_screen(s.viewport, blood2d.math.Rect.new(item.x, item.y, item.size, item.size))
         if item.kind == ITEM_GEM {
-            n = draw_named_sprite(mut out, n, gem, rect, s.anim_time + i.to_f32() * 0.13, 0.0, green, white)
+            n = draw_named_sprite(assets, mut out, n, gem, rect, s.anim_time + i.to_f32() * 0.13, 0.0, green, white)
         } else {
             let spin = s.anim_time * 3.0 + i.to_f32() * 0.9
-            n = draw_named_sprite(mut out, n, hazard, rect, s.anim_time + i.to_f32() * 0.17, spin, red, white)
+            n = draw_named_sprite(assets, mut out, n, hazard, rect, s.anim_time + i.to_f32() * 0.17, spin, red, white)
         }
     }
 
     // 4. Player catcher sprite.
     let p_tint = if s.hit_flash > 0.0 { red } else { white }
     let p_rect = s.camera.world_rect_to_screen(s.viewport, blood2d.math.Rect.new(s.player_x, s.player_y, s.player_w, s.player_h))
-    n = draw_named_sprite(mut out, n, basket, p_rect, s.anim_time, 0.0, cyan, p_tint)
+    n = draw_named_sprite(assets, mut out, n, basket, p_rect, s.anim_time, 0.0, cyan, p_tint)
 
     // 5. SDF HUD & wrapped instructions anchored to virtual safe_rect().
     if scene is .Menu {
@@ -494,8 +495,8 @@ priv fn build_draw_commands(
         let py = safe.y + safe.h * 0.27
         let gem_rect = s.viewport.to_screen_rect(blood2d.math.Rect.new(VIRTUAL_W * 0.5 - preview_sz * 1.15, py, preview_sz, preview_sz))
         let haz_rect = s.viewport.to_screen_rect(blood2d.math.Rect.new(VIRTUAL_W * 0.5 + preview_sz * 0.15, py, preview_sz, preview_sz))
-        n = draw_named_sprite(mut out, n, gem, gem_rect, s.anim_time, 0.0, green, white)
-        n = draw_named_sprite(mut out, n, hazard, haz_rect, s.anim_time, s.anim_time * 1.6, red, white)
+        n = draw_named_sprite(assets, mut out, n, gem, gem_rect, s.anim_time, 0.0, green, white)
+        n = draw_named_sprite(assets, mut out, n, hazard, haz_rect, s.anim_time, s.anim_time * 1.6, red, white)
 
         let title_pos = s.viewport.virtual_to_screen(VIRTUAL_W * 0.5, safe.y + safe.h * 0.41)
         if font.valid() {
@@ -656,6 +657,55 @@ pub fn register_asset(
     provide { AssetSlot, std.Unsafe } {
         let table = load_assets()
         let rc = table.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, u0, v0, u1, v1)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_frame")
+pub fn register_frame(
+    slot: u32,
+    path: [u8],
+    width: u32,
+    height: u32,
+    frame_count: u32,
+    frame_duration_ms: u32,
+    loop_mode: u32,
+    frame_index: u32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
+    trim_x: f32,
+    trim_y: f32,
+    trim_w: f32,
+    trim_h: f32,
+    frame_flags: u32,
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_frame(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, frame_index, u0, v0, u1, v1, trim_x, trim_y, trim_w, trim_h, frame_flags)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_font")
+pub fn register_font(
+    path: [u8],
+    cols: u32,
+    rows: u32,
+    first_char: u32,
+    char_count: u32,
+    cell_w: f32,
+    cell_h: f32,
+    line_gap: f32,
+    is_sdf: u32,
+    advances: [u16],
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances)
         store_assets(move table)
         rc
     }

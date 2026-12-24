@@ -1,6 +1,6 @@
 namespace moving_hero
 
-pub const ABI_VERSION: u32 = 8
+pub const ABI_VERSION: u32 = 9
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 priv const TRAIL_LEN: u64 = 5
@@ -190,6 +190,7 @@ priv fn u32_digit_count(value: u32) -> u32 {
 
 priv fn build_stress_commands(
     s: GameState,
+    assets: blood2d.assets.AssetTable,
     hero: blood2d.assets.AssetEntry,
     mut out: [blood2d.graphics.DrawCmd],
 ) -> u32 {
@@ -217,11 +218,11 @@ priv fn build_stress_commands(
         let py = vis.y + 48.0 + ping_pong(raw_y, span_y)
 
         let frame_idx = clip.sample(s.anim_time + hash_unit(base + 3) * 0.5)
-        let uv = hero.frame_uv(frame_idx)
         let rect = s.viewport.to_screen_rect(blood2d.math.Rect.new(px, py, sz, sz))
         let color = palette_color((i + s.color_index) % 4)
         let cmd = if hero.slot > 0 {
-            blood2d.graphics.sprite_cmd(hero.slot, rect, uv, color)
+            let frame = assets.frame_info(hero, frame_idx)
+            blood2d.graphics.sprite_frame_cmd(hero, frame, rect, color)
         } else {
             blood2d.graphics.quad_cmd(rect, color)
         }
@@ -254,7 +255,7 @@ priv fn build_draw_commands(
     if s.initialized == 0 { return 0 }
     let hero = assets.find(HERO_ASSET_PATH)
     if s.stress_count > 0 {
-        return build_stress_commands(s, hero, mut out)
+        return build_stress_commands(s, assets, hero, mut out)
     }
 
     let n: u64 = 0
@@ -306,13 +307,8 @@ priv fn build_draw_commands(
     let hero_rect = s.camera.world_rect_to_screen(s.viewport, blood2d.math.Rect.new(s.x, s.y, s.size, s.size))
     let hero_cmd = if hero.slot > 0 {
         let frame_idx = hero.clip().sample(s.anim_time)
-        let uv = hero.frame_uv(frame_idx)
-        let flipped_uv = if s.vx < 0.0 {
-            blood2d.math.Rect.new(uv.x + uv.w, uv.y, -uv.w, uv.h)
-        } else {
-            uv
-        }
-        blood2d.graphics.sprite_cmd(hero.slot, hero_rect, flipped_uv, accent)
+        let frame = assets.frame_info(hero, frame_idx)
+        blood2d.graphics.sprite_frame_cmd_ex(hero, frame, hero_rect, accent, 0.0, 0.5, 0.5, s.vx < 0.0, false)
     } else {
         blood2d.graphics.quad_cmd(hero_rect, accent)
     }
@@ -468,6 +464,55 @@ pub fn register_asset(
     }
 }
 
+@export("game_register_frame")
+pub fn register_frame(
+    slot: u32,
+    path: [u8],
+    width: u32,
+    height: u32,
+    frame_count: u32,
+    frame_duration_ms: u32,
+    loop_mode: u32,
+    frame_index: u32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
+    trim_x: f32,
+    trim_y: f32,
+    trim_w: f32,
+    trim_h: f32,
+    frame_flags: u32,
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_frame(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, frame_index, u0, v0, u1, v1, trim_x, trim_y, trim_w, trim_h, frame_flags)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_font")
+pub fn register_font(
+    path: [u8],
+    cols: u32,
+    rows: u32,
+    first_char: u32,
+    char_count: u32,
+    cell_w: f32,
+    cell_h: f32,
+    line_gap: f32,
+    is_sdf: u32,
+    advances: [u16],
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances)
+        store_assets(move table)
+        rc
+    }
+}
+
 @export("game_decode_aseprite")
 pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: blood2d.assets.AseInfo) -> i32 {
     let sprite = blood2d.assets.parse_aseprite(src) catch { _ => return -1 }
@@ -517,7 +562,7 @@ pub fn shutdown() {
 
 test "moving hero uses virtual viewport, named assets, multi-touch world mapping, and stress mode" {
     assert std.mem.size_of<GameState>() <= 4096
-    assert std.mem.size_of<blood2d.assets.AssetTable>() <= 4096
+    assert std.mem.size_of<blood2d.assets.AssetTable>() <= 16384
 
     let s = GameState {}
     let assets = blood2d.assets.AssetTable {}

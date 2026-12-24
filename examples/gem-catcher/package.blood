@@ -14,6 +14,8 @@ Package {
             "game_render_commands",
             "game_set_stress_count",
             "game_register_asset",
+            "game_register_frame",
+            "game_register_font",
             "game_decode_aseprite",
             "game_pause",
             "game_resume",

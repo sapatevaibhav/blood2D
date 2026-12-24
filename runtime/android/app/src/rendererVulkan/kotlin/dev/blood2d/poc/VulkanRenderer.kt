@@ -61,8 +61,8 @@ class VulkanRenderer : RendererBackend {
         VulkanNative.nativeUploadTexture(slot, bitmap.width, bitmap.height, bytes, false)
     }
 
-    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean) {
-        VulkanNative.nativeUploadTexture(slot, width, height, rgba, linear)
+    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean): Boolean {
+        return VulkanNative.nativeUploadTexture(slot, width, height, rgba, linear)
     }
 
     override fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch) {

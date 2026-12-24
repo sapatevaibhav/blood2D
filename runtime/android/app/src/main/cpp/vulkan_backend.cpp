@@ -25,7 +25,7 @@ constexpr uint32_t kMaxCommands = 2048;
 constexpr uint32_t kVertsPerQuad = 6;
 constexpr uint32_t kFloatsPerVert = 8; // x, y, u, v, r, g, b, a
 constexpr uint32_t kFloatsPerCmd = 15; // x, y, w, h, u0, v0, u1, v1, r, g, b, a, rotation, pivot_x, pivot_y
-constexpr uint32_t kIntsPerCmd = 2;
+constexpr uint32_t kIntsPerCmd = 3;
 constexpr uint32_t kFramesInFlight = 2;
 constexpr uint32_t kMaxTextureSlots = 32;
 
@@ -1021,14 +1021,43 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
         const float u0 = f[b + 4], v0 = f[b + 5], u1 = f[b + 6], v1 = f[b + 7];
         const float r = f[b + 8], g = f[b + 9], bl = f[b + 10], a = f[b + 11];
         const float rot = f[b + 12];
+        const uint32_t flags = static_cast<uint32_t>(k[i * kIntsPerCmd + 2]);
+        const bool rot_cw = (flags & 1u) != 0;
+        const bool flip_x = (flags & 2u) != 0;
+        const bool flip_y = (flags & 4u) != 0;
+        const float tx0 = flip_x ? 1.0f : 0.0f;
+        const float tx1 = flip_x ? 0.0f : 1.0f;
+        const float ty0 = flip_y ? 1.0f : 0.0f;
+        const float ty1 = flip_y ? 0.0f : 1.0f;
+        float tl_u, tl_v, tr_u, tr_v, bl_u, bl_v, br_u, br_v;
+        if (rot_cw) {
+            // Stored 90 degrees clockwise: source x maps to atlas -v and source y maps to atlas +u.
+            const float u_top = u1 + (u0 - u1) * ty0;
+            const float u_bot = u1 + (u0 - u1) * ty1;
+            const float v_left = v0 + (v1 - v0) * tx0;
+            const float v_right = v0 + (v1 - v0) * tx1;
+            tl_u = u_top; tl_v = v_left;
+            tr_u = u_top; tr_v = v_right;
+            bl_u = u_bot; bl_v = v_left;
+            br_u = u_bot; br_v = v_right;
+        } else {
+            const float u_left = u0 + (u1 - u0) * tx0;
+            const float u_right = u0 + (u1 - u0) * tx1;
+            const float v_top = v0 + (v1 - v0) * ty0;
+            const float v_bot = v0 + (v1 - v0) * ty1;
+            tl_u = u_left; tl_v = v_top;
+            tr_u = u_right; tr_v = v_top;
+            bl_u = u_left; bl_v = v_bot;
+            br_u = u_right; br_v = v_bot;
+        }
         if (rot == 0.0f) {
             const float x1 = x0 + w, y1 = y0 + h;
-            put_vert(dst, out, x0, y0, u0, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, x1, y1, u1, v1, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x0, y0, tl_u, tl_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y0, tr_u, tr_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x0, y1, bl_u, bl_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y0, tr_u, tr_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y1, br_u, br_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x0, y1, bl_u, bl_v, r, g, bl, a); out += kFloatsPerVert;
         } else {
             const float px = f[b + 13], py = f[b + 14];
             const float cx = x0 + w * px;
@@ -1040,12 +1069,12 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
             const float trx = cx + lx1 * cs - ly0 * sn, try_ = cy + lx1 * sn + ly0 * cs;
             const float blx = cx + lx0 * cs - ly1 * sn, bly = cy + lx0 * sn + ly1 * cs;
             const float brx = cx + lx1 * cs - ly1 * sn, bry = cy + lx1 * sn + ly1 * cs;
-            put_vert(dst, out, tlx, tly, u0, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, trx, try_, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, blx, bly, u0, v1, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, trx, try_, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, brx, bry, u1, v1, r, g, bl, a); out += kFloatsPerVert;
-            put_vert(dst, out, blx, bly, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, tlx, tly, tl_u, tl_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, trx, try_, tr_u, tr_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, blx, bly, bl_u, bl_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, trx, try_, tr_u, tr_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, brx, bry, br_u, br_v, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, blx, bly, bl_u, bl_v, r, g, bl, a); out += kFloatsPerVert;
         }
     }
 

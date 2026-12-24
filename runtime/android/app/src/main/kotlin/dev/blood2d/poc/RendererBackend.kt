@@ -21,7 +21,7 @@ interface RendererBackend {
     fun onSurfaceCreated()
     fun onSurfaceChanged(width: Int, height: Int)
     fun uploadTexture(slot: Int, bitmap: Bitmap)
-    fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean = false)
+    fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean = false): Boolean
     fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch)
     fun onSurfaceLost()
 }

@@ -111,7 +111,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         Log.i(TAG, "Uploaded texture slot=$slot size=${bitmap.width}x${bitmap.height} glId=$texId")
     }
 
-    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean) {
+    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean): Boolean {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         val texId = ids[0]
@@ -139,6 +139,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         textures[slot] = texId
         Log.i(TAG, "Uploaded RGBA texture slot=$slot size=${width}x${height} glId=$texId")
+        return true
     }
 
     override fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch) {
@@ -167,17 +168,53 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             val b = f[base + 10]
             val a = f[base + 11]
             val rot = f[base + 12]
+            val flags = batch.ints[i * DrawBatch.INTS_PER_CMD + 2]
+            val flipX = (flags and DrawBatch.UV_FLAG_FLIP_X) != 0
+            val flipY = (flags and DrawBatch.UV_FLAG_FLIP_Y) != 0
+            val tx0 = if (flipX) 1f else 0f
+            val tx1 = if (flipX) 0f else 1f
+            val ty0 = if (flipY) 1f else 0f
+            val ty1 = if (flipY) 0f else 1f
+
+            val tlU: Float
+            val tlV: Float
+            val trU: Float
+            val trV: Float
+            val blU: Float
+            val blV: Float
+            val brU: Float
+            val brV: Float
+            if ((flags and DrawBatch.UV_FLAG_ROTATED_CW) != 0) {
+                // Stored 90° clockwise: source x maps to atlas -v and source y maps to atlas +u.
+                val uTop = u1 + (u0 - u1) * ty0
+                val uBot = u1 + (u0 - u1) * ty1
+                val vLeft = v0 + (v1 - v0) * tx0
+                val vRight = v0 + (v1 - v0) * tx1
+                tlU = uTop; tlV = vLeft
+                trU = uTop; trV = vRight
+                blU = uBot; blV = vLeft
+                brU = uBot; brV = vRight
+            } else {
+                val uLeft = u0 + (u1 - u0) * tx0
+                val uRight = u0 + (u1 - u0) * tx1
+                val vTop = v0 + (v1 - v0) * ty0
+                val vBot = v0 + (v1 - v0) * ty1
+                tlU = uLeft; tlV = vTop
+                trU = uRight; trV = vTop
+                blU = uLeft; blV = vBot
+                brU = uRight; brV = vBot
+            }
 
             if (rot == 0f) {
                 val x1 = x0 + w
                 val y1 = y0 + h
-                out = putVert(out, x0, y0, u0, v0, r, g, b, a)
-                out = putVert(out, x1, y0, u1, v0, r, g, b, a)
-                out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+                out = putVert(out, x0, y0, tlU, tlV, r, g, b, a)
+                out = putVert(out, x1, y0, trU, trV, r, g, b, a)
+                out = putVert(out, x0, y1, blU, blV, r, g, b, a)
 
-                out = putVert(out, x1, y0, u1, v0, r, g, b, a)
-                out = putVert(out, x1, y1, u1, v1, r, g, b, a)
-                out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+                out = putVert(out, x1, y0, trU, trV, r, g, b, a)
+                out = putVert(out, x1, y1, brU, brV, r, g, b, a)
+                out = putVert(out, x0, y1, blU, blV, r, g, b, a)
             } else {
                 val px = f[base + 13]
                 val py = f[base + 14]
@@ -198,13 +235,13 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
                 val brx = cx + lx1 * cs - ly1 * sn
                 val bry = cy + lx1 * sn + ly1 * cs
 
-                out = putVert(out, tlx, tly, u0, v0, r, g, b, a)
-                out = putVert(out, trx, tryY, u1, v0, r, g, b, a)
-                out = putVert(out, blx, bly, u0, v1, r, g, b, a)
+                out = putVert(out, tlx, tly, tlU, tlV, r, g, b, a)
+                out = putVert(out, trx, tryY, trU, trV, r, g, b, a)
+                out = putVert(out, blx, bly, blU, blV, r, g, b, a)
 
-                out = putVert(out, trx, tryY, u1, v0, r, g, b, a)
-                out = putVert(out, brx, bry, u1, v1, r, g, b, a)
-                out = putVert(out, blx, bly, u0, v1, r, g, b, a)
+                out = putVert(out, trx, tryY, trU, trV, r, g, b, a)
+                out = putVert(out, brx, bry, brU, brV, r, g, b, a)
+                out = putVert(out, blx, bly, blU, blV, r, g, b, a)
             }
         }
 
@@ -227,11 +264,12 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         val ints = batch.ints
         while (runStart < count) {
             val slot = ints[runStart * DrawBatch.INTS_PER_CMD + 0]
-            val isSdf = ints[runStart * DrawBatch.INTS_PER_CMD + 1] == 2
+            val kind = ints[runStart * DrawBatch.INTS_PER_CMD + 1]
+            val isSdf = kind == 2
             var runEnd = runStart + 1
             while (runEnd < count
                 && ints[runEnd * DrawBatch.INTS_PER_CMD + 0] == slot
-                && (ints[runEnd * DrawBatch.INTS_PER_CMD + 1] == 2) == isSdf
+                && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] == kind
             ) {
                 runEnd += 1
             }

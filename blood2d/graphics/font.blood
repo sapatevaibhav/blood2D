@@ -1,7 +1,8 @@
 namespace blood2d.graphics
 
-/// Texture-backed monospace grid bitmap font (works standalone or packed inside the
-/// shared sprite atlas via `AssetEntry`). Zero heap allocations, zero shader changes.
+/// Texture-backed bitmap/SDF font. Works standalone, packed inside the shared sprite atlas
+/// via `AssetEntry`, or with offline-exported proportional advances from `FontMetrics`.
+/// Zero heap allocations, zero shader changes.
 @repr(C) @derive(Copy)
 pub struct BitmapFont {
     pub tex_id: u32 = 0
@@ -19,6 +20,10 @@ pub struct BitmapFont {
     pub char_count: u8 = 96
     /// 0 = normal bitmap sprite glyphs (`CMD_SPRITE`), 1 = Signed Distance Field (`CMD_SDF`).
     pub is_sdf: u32 = 0
+    /// 1 when offline proportional advances are loaded.
+    pub has_metrics: u32 = 0
+    /// Per-glyph advances in 1/4096ths of `cell_w` (0 falls back to `advance`).
+    pub advances: [u16; 96] = [0u16; 96]
 }
 
 /// Builds a `BitmapFont` from a registered `AssetEntry` (inheriting its atlas slot & UV bounds).
@@ -81,6 +86,54 @@ pub fn BitmapFont.sdf_ascii_grid(
     }
 }
 
+/// Applies offline-exported `FontMetrics` (proportional advances + exact grid geometry).
+pub fn BitmapFont.from_font_metrics(
+    entry: blood2d.assets.AssetEntry,
+    metrics: blood2d.assets.FontMetrics,
+) -> BitmapFont {
+    if entry.slot == 0 || metrics.key == 0 || metrics.cols == 0 || metrics.rows == 0 {
+        return BitmapFont {}
+    }
+    let first = if metrics.first_char > 255u32 { 32u8 } else { metrics.first_char.to_u8() }
+    let count = if metrics.char_count > 255u32 { 255u8 } else { metrics.char_count.to_u8() }
+    let base = BitmapFont.from_asset(entry, metrics.cols, metrics.rows, first, metrics.cell_w)
+    if !base.valid() {
+        return base
+    }
+    BitmapFont {
+        cell_w: if metrics.cell_w > 0.0 { metrics.cell_w } else { base.cell_w },
+        cell_h: if metrics.cell_h > 0.0 { metrics.cell_h } else { base.cell_h },
+        line_gap: if metrics.line_gap > 0.0 { metrics.line_gap } else { 2.0 },
+        advance: if metrics.cell_w > 0.0 { metrics.cell_w } else { base.advance },
+        char_count: if count > 0 { count } else { base.char_count },
+        is_sdf: metrics.is_sdf,
+        has_metrics: 1,
+        advances: metrics.advances,
+        ..base
+    }
+}
+
+/// Looks up an asset and its exported metrics; falls back to a `16x6` ASCII grid (SDF if `*_sdf.png`).
+pub fn BitmapFont.from_assets(assets: blood2d.assets.AssetTable, path: [u8]) -> BitmapFont {
+    let entry = assets.find(path)
+    let fm = assets.font_metrics(path)
+    if fm.key != 0 {
+        return BitmapFont.from_font_metrics(entry, fm)
+    }
+    let f = BitmapFont.ascii_grid(entry, 16, 6)
+    if !f.valid() {
+        return f
+    }
+    // Fallback: preserve prior SDF naming convention when no metrics were exported.
+    if path.len() >= 8 {
+        let tail = path[path.len() - 8..]
+        if tail[0] == '_' && tail[1] == 's' && tail[2] == 'd' && tail[3] == 'f' && tail[4] == '.' && tail[5] == 'p' && tail[6] == 'n' && tail[7] == 'g' {
+            return BitmapFont { is_sdf: 1, ..f }
+        }
+    }
+    f
+}
+
 pub fn BitmapFont.valid(f: BitmapFont) -> bool {
     f.tex_id != 0 && f.cols > 0 && f.rows > 0 && f.cell_w > 0.0 && f.cell_h > 0.0
 }
@@ -89,17 +142,15 @@ pub fn BitmapFont.line_height(f: BitmapFont, scale: f32) -> f32 {
     if scale <= 0.0 { 0.0 } else { f.cell_h * scale }
 }
 
-/// Computes the normalized UV rect for ASCII byte `raw_ch` inside this font's atlas sub-rect.
-pub fn BitmapFont.glyph_uv(f: BitmapFont, raw_ch: u8) -> blood2d.math.Rect {
+priv fn glyph_index(f: BitmapFont, raw_ch: u8) -> u32 {
     let ch = if f.char_count < 64 && raw_ch >= 97 && raw_ch <= 122 {
         raw_ch - 32
     } else {
         raw_ch
     }
-    let idx: u32 = if ch >= f.first_char && (ch - f.first_char) < f.char_count {
+    if ch >= f.first_char && (ch - f.first_char) < f.char_count {
         (ch - f.first_char).to_u32()
     } else {
-        // Fallback to '?' when available, otherwise first glyph.
         let q: u8 = 63
         if q >= f.first_char && (q - f.first_char) < f.char_count {
             (q - f.first_char).to_u32()
@@ -107,6 +158,25 @@ pub fn BitmapFont.glyph_uv(f: BitmapFont, raw_ch: u8) -> blood2d.math.Rect {
             0u32
         }
     }
+}
+
+/// Proportional advance for one character at `scale == 1` (falls back to monospace `advance`).
+pub fn BitmapFont.advance_for(f: BitmapFont, raw_ch: u8) -> f32 {
+    if f.has_metrics != 0 {
+        let idx = glyph_index(f, raw_ch)
+        if idx < 96u32 {
+            let u = f.advances[idx]
+            if u != 0 {
+                return f.cell_w * u.to_f32() / 4096.0
+            }
+        }
+    }
+    f.advance
+}
+
+/// Computes the normalized UV rect for ASCII byte `raw_ch` inside this font's atlas sub-rect.
+pub fn BitmapFont.glyph_uv(f: BitmapFont, raw_ch: u8) -> blood2d.math.Rect {
+    let idx = glyph_index(f, raw_ch)
     let col = idx % f.cols
     let row = idx / f.cols
     let uw = (f.u1 - f.u0) / f.cols.to_f32()
@@ -114,24 +184,22 @@ pub fn BitmapFont.glyph_uv(f: BitmapFont, raw_ch: u8) -> blood2d.math.Rect {
     blood2d.math.Rect.new(f.u0 + col.to_f32() * uw, f.v0 + row.to_f32() * vh, uw, vh)
 }
 
-/// Returns the widest rendered line width of `text` (handles `\n` newlines).
+/// Returns the widest rendered line width of `text` (handles `\n` newlines; respects proportional advances).
 pub fn BitmapFont.measure_width(f: BitmapFont, text: [u8], scale: f32) -> f32 {
     if !f.valid() || scale <= 0.0 || text.len() == 0 {
         return 0.0
     }
     let best: f32 = 0.0
-    let cur_len: u32 = 0
+    let cur: f32 = 0.0
     for ch in text {
         if ch == 10u8 {
-            let lw = cur_len.to_f32() * f.advance * scale
-            if lw > best { best = lw }
-            cur_len = 0
+            if cur > best { best = cur }
+            cur = 0.0
         } else {
-            cur_len += 1
+            cur += f.advance_for(ch) * scale
         }
     }
-    let last_w = cur_len.to_f32() * f.advance * scale
-    if last_w > best { last_w } else { best }
+    if cur > best { cur } else { best }
 }
 
 /// Emits one textured sprite quad per visible glyph (skipping spaces). Supports `\n`.
@@ -153,7 +221,6 @@ pub fn BitmapFont.draw(
     let cy = y
     let gw = f.cell_w * scale
     let gh = f.cell_h * scale
-    let adv = f.advance * scale
     let step_y = (f.cell_h + f.line_gap) * scale
 
     for ch in text {
@@ -163,7 +230,7 @@ pub fn BitmapFont.draw(
             continue
         }
         if ch == 32u8 {
-            cx += adv
+            cx += f.advance_for(ch) * scale
             continue
         }
         let uv = f.glyph_uv(ch)
@@ -174,7 +241,7 @@ pub fn BitmapFont.draw(
             sprite_cmd(f.tex_id, rect, uv, color)
         }
         n = push_cmd(mut out, n, cmd)
-        cx += adv
+        cx += f.advance_for(ch) * scale
     }
     n
 }
@@ -279,4 +346,22 @@ test "bitmap font maps atlas sub-rects, skips spaces, handles newlines, and emit
     assert sdf.is_sdf == 1
     let n_sdf = sdf.draw(mut cmds, 0, "OK", 0.0, 0.0, 1.0, blood2d.math.Color.white())
     assert n_sdf == 2 && cmds[0].kind == CMD_SDF
+}
+
+test "offline font metrics enable proportional advances and wrap/measure" {
+    let table = blood2d.assets.AssetTable {}
+    assert table.register_region("font_sdf.png", 2, 512, 240, 1, 0, 0, 0.0, 0.0, 1.0, 1.0) == 0
+    let adv: [u16; 96] = [0u16; 96]
+    for i in 0..96u64 { adv[i] = 2048u16 } // half-cell advance
+    adv[65 - 32] = 8192u16 // 'A' = 2x cell
+    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv) == 0
+    let font = BitmapFont.from_assets(table, "font_sdf.png")
+    assert font.valid() && font.has_metrics == 1 && font.is_sdf == 1
+    assert font.advance_for(65u8) == 64.0
+    assert font.advance_for(66u8) == 16.0
+    assert font.measure_width("AB", 1.0) == 80.0
+
+    let cmds: [DrawCmd; 16] = [DrawCmd {}; 16]
+    let n = font.draw(mut cmds, 0, "AB", 0.0, 0.0, 1.0, blood2d.math.Color.white())
+    assert n == 2 && cmds[1].x == 64.0
 }

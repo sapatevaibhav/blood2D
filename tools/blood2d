@@ -48,6 +48,7 @@ Usage:
   blood2d doctor
   blood2d init <dir> [--name "My Game"] [--renderer vulkan|gles3|auto]
   blood2d check
+  blood2d assets [game-dir] [--out <dir>]
   blood2d build [game-dir] [--renderer vulkan|gles3|auto] [--release] [--aab] [--out <dir>]
   blood2d run   [game-dir] [--renderer vulkan|gles3|auto] [--sprites N]
   blood2d validate [game-dir] [--sprites N]
@@ -164,6 +165,8 @@ Package {
             "game_render_commands",
             "game_set_stress_count",
             "game_register_asset",
+            "game_register_frame",
+            "game_register_font",
             "game_decode_aseprite",
             "game_pause",
             "game_resume",
@@ -190,7 +193,7 @@ EOF
   cat > "$dir/game.blood" <<EOF
 namespace $pkg_name
 
-pub const ABI_VERSION: u32 = 8
+pub const ABI_VERSION: u32 = 9
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 
@@ -322,6 +325,24 @@ pub fn register_asset(slot: u32, path: [u8], width: u32, height: u32, frame_coun
         rc
     }
 }
+@export("game_register_frame")
+pub fn register_frame(slot: u32, path: [u8], width: u32, height: u32, frame_count: u32, frame_duration_ms: u32, loop_mode: u32, frame_index: u32, u0: f32, v0: f32, u1: f32, v1: f32, trim_x: f32, trim_y: f32, trim_w: f32, trim_h: f32, frame_flags: u32) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_frame(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, frame_index, u0, v0, u1, v1, trim_x, trim_y, trim_w, trim_h, frame_flags)
+        store_assets(move table)
+        rc
+    }
+}
+@export("game_register_font")
+pub fn register_font(path: [u8], cols: u32, rows: u32, first_char: u32, char_count: u32, cell_w: f32, cell_h: f32, line_gap: f32, is_sdf: u32, advances: [u16]) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances)
+        store_assets(move table)
+        rc
+    }
+}
 @export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: blood2d.assets.AseInfo) -> i32 { -1 }
 @export("game_pause") pub fn pause() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 1; store_state(move s) } }
 @export("game_resume") pub fn resume() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 0; store_state(move s) } }
@@ -330,6 +351,38 @@ EOF
 
   echo "OK: scaffolded Blood2D game at $dir (renderer=$renderer)"
   echo "    Add $dir to workspace.blood and drop your sprites in $dir/assets/"
+}
+
+cmd_assets() {
+  local game_dir
+  game_dir="$(default_game_dir)"
+  local out_dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --out) out_dir="$2"; shift 2 ;;
+      --*) echo "ERROR: unknown option $1" >&2; exit 1 ;;
+      *) game_dir="$1"; shift ;;
+    esac
+  done
+  game_dir="$(cd "$game_dir" && pwd)"
+  if [[ ! -f "$game_dir/package.blood" ]]; then
+    echo "ERROR: $game_dir/package.blood not found" >&2
+    exit 1
+  fi
+  if [[ -z "$out_dir" ]]; then
+    out_dir="$ROOT_DIR/build/assets/$(basename "$game_dir")"
+  fi
+  mkdir -p "$out_dir"
+  out_dir="$(cd "$out_dir" && pwd)"
+  local config_args=()
+  if [[ -f "$game_dir/info.json" ]]; then
+    config_args=(--config "$game_dir/info.json")
+  fi
+  python3 "$ROOT_DIR/tools/pack-assets.py" \
+    --assets "$game_dir/assets" \
+    "${config_args[@]}" \
+    --out "$out_dir" \
+    --allow-missing
 }
 
 cmd_check() {
@@ -505,6 +558,7 @@ case "$sub" in
   doctor) cmd_doctor ;;
   init) cmd_init "$@" ;;
   check) cmd_check ;;
+  assets) cmd_assets "$@" ;;
   build) cmd_build "$@" ;;
   run) cmd_run "$@" ;;
   validate) cmd_validate "$@" ;;

@@ -51,12 +51,17 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
     companion object {
         const val MAX_COMMANDS: Int = 2048
         const val FLOATS_PER_CMD: Int = 15
-        const val INTS_PER_CMD: Int = 2
+        const val INTS_PER_CMD: Int = 3
+
+        // UV orientation bits matching `blood2d.graphics.UV_FLAG_*`.
+        const val UV_FLAG_ROTATED_CW: Int = 1
+        const val UV_FLAG_FLIP_X: Int = 2
+        const val UV_FLAG_FLIP_Y: Int = 4
     }
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 8
+    const val EXPECTED_ABI_VERSION: Int = 9
 
     init {
         System.loadLibrary("blood_game")
@@ -83,6 +88,37 @@ object BloodBridge {
         v0: Float,
         u1: Float,
         v1: Float,
+    ): Int
+    @JvmStatic external fun nativeRegisterFrame(
+        slot: Int,
+        pathBytes: ByteArray,
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        frameDurationMs: Int,
+        loopMode: Int,
+        frameIndex: Int,
+        u0: Float,
+        v0: Float,
+        u1: Float,
+        v1: Float,
+        trimX: Float,
+        trimY: Float,
+        trimW: Float,
+        trimH: Float,
+        frameFlags: Int,
+    ): Int
+    @JvmStatic external fun nativeRegisterFont(
+        pathBytes: ByteArray,
+        cols: Int,
+        rows: Int,
+        firstChar: Int,
+        charCount: Int,
+        cellW: Float,
+        cellH: Float,
+        lineGap: Float,
+        isSdf: Int,
+        advances: ShortArray,
     ): Int
     @JvmStatic external fun nativeDecodeAseprite(aseBytes: ByteArray, outMeta: IntArray): ByteArray?
     @JvmStatic external fun nativeSnapshot(outFloats: FloatArray, outInts: IntArray)
@@ -116,6 +152,72 @@ object BloodBridge {
             v0,
             u1,
             v1,
+        )
+    }
+
+    fun registerFrame(
+        path: String,
+        slot: Int,
+        width: Int,
+        height: Int,
+        frameCount: Int,
+        frameDurationMs: Int,
+        loopMode: Int,
+        frameIndex: Int,
+        u0: Float,
+        v0: Float,
+        u1: Float,
+        v1: Float,
+        trimX: Float,
+        trimY: Float,
+        trimW: Float,
+        trimH: Float,
+        frameFlags: Int,
+    ): Int {
+        return nativeRegisterFrame(
+            slot,
+            path.toByteArray(Charsets.UTF_8),
+            width,
+            height,
+            frameCount,
+            frameDurationMs,
+            loopMode,
+            frameIndex,
+            u0,
+            v0,
+            u1,
+            v1,
+            trimX,
+            trimY,
+            trimW,
+            trimH,
+            frameFlags,
+        )
+    }
+
+    fun registerFont(
+        path: String,
+        cols: Int,
+        rows: Int,
+        firstChar: Int,
+        charCount: Int,
+        cellW: Float,
+        cellH: Float,
+        lineGap: Float,
+        isSdf: Int,
+        advances: ShortArray,
+    ): Int {
+        return nativeRegisterFont(
+            path.toByteArray(Charsets.UTF_8),
+            cols,
+            rows,
+            firstChar,
+            charCount,
+            cellW,
+            cellH,
+            lineGap,
+            isSdf,
+            advances,
         )
     }
 

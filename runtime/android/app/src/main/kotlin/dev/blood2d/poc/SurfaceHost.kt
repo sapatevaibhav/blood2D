@@ -200,7 +200,7 @@ class SurfaceHost(
                         if (!renderer.attachSurface(holder.surface, w, h)) {
                             throw IllegalStateException("Vulkan initialization failed")
                         }
-                        assetLabel = AssetScanner.uploadAll(assets, renderer)
+                        loadAssets()
                         surfaceWidth = w
                         surfaceHeight = h
                         BloodBridge.nativeSetStressCount(stressSprites)
@@ -244,7 +244,7 @@ class SurfaceHost(
         ensureBloodEntered()
         checkAbi()
         renderer.onSurfaceCreated()
-        assetLabel = AssetScanner.uploadAll(assets, renderer)
+        loadAssets()
         BloodBridge.nativeSetStressCount(stressSprites)
         lastFrameNanos = 0L
         Log.i(TAG, "onSurfaceCreated #$surfaceCount backend=${renderer.backendName} abi=${BloodBridge.EXPECTED_ABI_VERSION}")
@@ -299,6 +299,16 @@ class SurfaceHost(
             stressSprites = stressSprites,
             surfaceCount = surfaceCount,
         )
+    }
+
+    private fun loadAssets() {
+        assetLabel = "loading assets..."
+        assetLabel = AssetScanner.uploadAll(assets, renderer) { done, total, detail ->
+            val progress = "loading $done/$total: $detail"
+            assetLabel = progress
+            Log.i(TAG, "Asset loading $done/$total: $detail")
+        }
+        Log.i(TAG, "Assets ready: $assetLabel")
     }
 
     private fun enqueueTouch(event: MotionEvent) {

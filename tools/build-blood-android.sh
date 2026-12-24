@@ -102,12 +102,14 @@ echo "  orientation: $ORIENTATION | minSdk: $MIN_SDK"
 ANDROID_MAIN="$ROOT_DIR/runtime/android/app/src/main"
 mkdir -p "$ROOT_DIR/build" "$ROOT_DIR/generated" "$ANDROID_MAIN/jniLibs/arm64-v8a"
 
-# Clean and stage this game's assets into the framework host (never committed to Git).
+# Clean and stage this game's offline-packed assets into the framework host (never committed to Git).
 rm -rf "$ANDROID_MAIN/assets"
-if [[ -d "$GAME_DIR/assets" ]]; then
-  mkdir -p "$ANDROID_MAIN/assets"
-  cp -R "$GAME_DIR/assets/." "$ANDROID_MAIN/assets/"
+mkdir -p "$ANDROID_MAIN/assets"
+PACK_ARGS=(--assets "$GAME_DIR/assets" --out "$ANDROID_MAIN/assets" --allow-missing)
+if [[ -f "$GAME_DIR/info.json" ]]; then
+  PACK_ARGS+=(--config "$GAME_DIR/info.json")
 fi
+python3 "$ROOT_DIR/tools/pack-assets.py" "${PACK_ARGS[@]}"
 
 # Compile Blood cdylib + generate C header.
 "$BLOOD_BIN" build "$PKG_NAME" \
@@ -177,4 +179,4 @@ blood2d.renderer=$RENDERER
 blood2d.debugHud=$DEBUG_HUD
 EOF
 
-echo "OK: staged libblood_game.so, generated/game.h, assets/, and generated/android.properties"
+echo "OK: staged libblood_game.so, generated/game.h, packed assets/ (manifest.json + atlases), and generated/android.properties"

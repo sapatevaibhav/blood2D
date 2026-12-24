@@ -8,7 +8,7 @@
 <p align="center"><b>Android-first, code-first 2D game framework written in Blood.</b></p>
 
 <p align="center">
-  <a href="#status--limits"><img src="https://img.shields.io/badge/status-work_in_progress-C4122F?style=flat&labelColor=16090C" alt="Work in progress"></a>
+
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C4122F?style=flat&labelColor=16090C" alt="MIT license"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.22-C4122F?style=flat&labelColor=16090C" alt="Blood 0.0.22"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Android-API_28%2B_arm64-C4122F?style=flat&labelColor=16090C" alt="Android API 28+ arm64"></a>
@@ -29,9 +29,9 @@ No visual editor, no JavaScript runtime, no WebView, no third-party game engine 
   <code>hero.aseprite</code> zlib-decompressed inside Blood on Android, running at 120 FPS on Vulkan.
 </td>
 <td width="33%" align="center" valign="top">
-  <img src="docs/assets/demo-hero-tapped.png" width="230" alt="Hero reversed on touch with coral tint, pure-Blood bitmap HUD, and live drag reticle"><br>
-  <b>Touch, drag &amp; bitmap HUD</b><br>
-  4–8 ms touch-to-Blood latency, multi-touch drag reticle, pure-Blood 5×7 HUD, and 8.0 ms <code>AAudio</code> mixer.
+  <img src="docs/assets/demo-gem-catcher.png" width="230" alt="Gem Catcher sample game with smooth SDF text, rotated hazard shard, and 3 Aseprite sprites"><br>
+  <b>Playable sample &amp; SDF UI</b><br>
+  <code>gem-catcher</code> with 3 packed Aseprite sprites, rotated hazards, smooth SDF text, and safe-area HUD.
 </td>
 <td width="33%" align="center" valign="top">
   <img src="docs/assets/demo-stress-1000.png" width="230" alt="1000 animated pixel-art sprites rendered in one batched draw call"><br>

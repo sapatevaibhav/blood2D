@@ -106,10 +106,7 @@ pub fn BitmapFont.draw_wrapped(
     }
     let n = count
     let y = bounds.y
-    let adv = f.advance * scale
     let line_h = (f.cell_h + f.line_gap) * scale
-    let max_chars_f = bounds.w / adv
-    let max_chars: u64 = if max_chars_f < 1.0 { 1u64 } else { max_chars_f.to_u64() }
 
     let start: u64 = 0
     while start < text.len() {
@@ -119,14 +116,25 @@ pub fn BitmapFont.draw_wrapped(
         if start >= text.len() {
             break
         }
+        if text[start] == 10u8 {
+            y += line_h
+            start += 1
+            continue
+        }
         let end = start
         let last_space = start
         let has_space = false
-        while end < text.len() && text[end] != 10u8 && (end - start) < max_chars {
+        let line_w: f32 = 0.0
+        while end < text.len() && text[end] != 10u8 {
+            let cw = f.advance_for(text[end]) * scale
+            if end > start && line_w + cw > bounds.w {
+                break
+            }
             if text[end] == 32u8 {
                 last_space = end
                 has_space = true
             }
+            line_w += cw
             end += 1
         }
         if end < text.len() && text[end] != 10u8 && text[end] != 32u8 && has_space {
@@ -140,7 +148,7 @@ pub fn BitmapFont.draw_wrapped(
         let lw = f.measure_width(slice, scale)
         n = f.draw(mut out, n, slice, aligned_x(bounds, lw, align), y, scale, color)
         y += line_h
-        start = end
+        start = if end > start { end } else { start + 1 }
         if start < text.len() && text[start] == 10u8 {
             start += 1
         }

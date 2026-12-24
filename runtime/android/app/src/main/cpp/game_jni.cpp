@@ -11,7 +11,7 @@ namespace {
 constexpr const char* kTag = "Blood2D";
 constexpr size_t kMaxDrawCmds = 2048;
 constexpr int32_t kFloatsPerCmd = 15; // x, y, w, h, u0, v0, u1, v1, r, g, b, a, rotation, pivot_x, pivot_y
-constexpr int32_t kIntsPerCmd = 2;    // tex_id, kind
+constexpr int32_t kIntsPerCmd = 3;    // tex_id, kind, flags
 
 // Serialized on the single render thread to avoid per-frame heap/stack overhead.
 blood2d_graphics_DrawCmd g_cmds[kMaxDrawCmds];
@@ -149,6 +149,120 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterAsset(
     );
     env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
     if (check_trap(env, "game_register_asset")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeRegisterFrame(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jint slot,
+    jbyteArray path_bytes,
+    jint width,
+    jint height,
+    jint frame_count,
+    jint frame_duration_ms,
+    jint loop_mode,
+    jint frame_index,
+    jfloat u0,
+    jfloat v0,
+    jfloat u1,
+    jfloat v1,
+    jfloat trim_x,
+    jfloat trim_y,
+    jfloat trim_w,
+    jfloat trim_h,
+    jint frame_flags
+) {
+    if (path_bytes == nullptr || slot <= 0 || frame_index < 0) {
+        return -1;
+    }
+    const jsize path_len = env->GetArrayLength(path_bytes);
+    if (path_len <= 0) {
+        return -1;
+    }
+    jbyte* path = env->GetByteArrayElements(path_bytes, nullptr);
+    if (path == nullptr) {
+        return -1;
+    }
+    const int32_t rc = game_register_frame(
+        static_cast<uint32_t>(slot),
+        reinterpret_cast<const uint8_t*>(path),
+        static_cast<size_t>(path_len),
+        width < 0 ? 0u : static_cast<uint32_t>(width),
+        height < 0 ? 0u : static_cast<uint32_t>(height),
+        frame_count <= 0 ? 1u : static_cast<uint32_t>(frame_count),
+        frame_duration_ms < 0 ? 0u : static_cast<uint32_t>(frame_duration_ms),
+        loop_mode < 0 ? 0u : static_cast<uint32_t>(loop_mode),
+        static_cast<uint32_t>(frame_index),
+        static_cast<float>(u0),
+        static_cast<float>(v0),
+        static_cast<float>(u1),
+        static_cast<float>(v1),
+        static_cast<float>(trim_x),
+        static_cast<float>(trim_y),
+        static_cast<float>(trim_w),
+        static_cast<float>(trim_h),
+        frame_flags < 0 ? 0u : static_cast<uint32_t>(frame_flags)
+    );
+    env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+    if (check_trap(env, "game_register_frame")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeRegisterFont(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jbyteArray path_bytes,
+    jint cols,
+    jint rows,
+    jint first_char,
+    jint char_count,
+    jfloat cell_w,
+    jfloat cell_h,
+    jfloat line_gap,
+    jint is_sdf,
+    jshortArray advances
+) {
+    if (path_bytes == nullptr || advances == nullptr) {
+        return -1;
+    }
+    const jsize path_len = env->GetArrayLength(path_bytes);
+    const jsize adv_len = env->GetArrayLength(advances);
+    if (path_len <= 0 || adv_len <= 0) {
+        return -1;
+    }
+    jbyte* path = env->GetByteArrayElements(path_bytes, nullptr);
+    if (path == nullptr) {
+        return -1;
+    }
+    jshort* adv = env->GetShortArrayElements(advances, nullptr);
+    if (adv == nullptr) {
+        env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+        return -1;
+    }
+    const int32_t rc = game_register_font(
+        reinterpret_cast<const uint8_t*>(path),
+        static_cast<size_t>(path_len),
+        cols <= 0 ? 0u : static_cast<uint32_t>(cols),
+        rows <= 0 ? 0u : static_cast<uint32_t>(rows),
+        first_char < 0 ? 0u : static_cast<uint32_t>(first_char),
+        char_count <= 0 ? 0u : static_cast<uint32_t>(char_count),
+        static_cast<float>(cell_w),
+        static_cast<float>(cell_h),
+        static_cast<float>(line_gap),
+        is_sdf <= 0 ? 0u : 1u,
+        reinterpret_cast<const uint16_t*>(adv),
+        static_cast<size_t>(adv_len)
+    );
+    env->ReleaseShortArrayElements(advances, adv, JNI_ABORT);
+    env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+    if (check_trap(env, "game_register_font")) {
         return -1;
     }
     return static_cast<jint>(rc);
@@ -360,6 +474,7 @@ Java_dev_blood2d_poc_BloodBridge_nativeRenderCommands(
         const size_t k = i * static_cast<size_t>(kIntsPerCmd);
         g_int_buf[k + 0] = static_cast<jint>(g_cmds[i].tex_id);
         g_int_buf[k + 1] = static_cast<jint>(g_cmds[i].kind);
+        g_int_buf[k + 2] = static_cast<jint>(g_cmds[i].flags);
     }
 
     env->SetFloatArrayRegion(out_floats, 0, static_cast<jsize>(n * kFloatsPerCmd), g_float_buf);

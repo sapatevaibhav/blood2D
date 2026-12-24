@@ -2,6 +2,7 @@ package dev.blood2d.poc
 
 import android.content.res.AssetManager
 import android.util.Log
+import java.io.FileNotFoundException
 
 object AudioNative {
     init {
@@ -18,34 +19,44 @@ object AudioNative {
 }
 
 /**
- * Low-latency AAudio SFX host driven by Blood's `FrameSnapshot.sfx_mask` bit flags.
- * Uses native device sample rate and lock-free PCM mixing (no SoundPool resampling lag).
+ * Low-latency AAudio SFX host driven by [AssetManifest] audio entries and Blood's
+ * `FrameSnapshot.sfx_mask` bit flags. Uses native device sample rate and lock-free PCM mixing.
  */
 class AudioEngine(assets: AssetManager) {
     private val ready: Boolean = AudioNative.nativeInit()
 
     init {
         if (ready) {
-            loadOptional(assets, 0, "sfx/tap.wav")
-            loadOptional(assets, 1, "sfx/bounce.wav")
-            loadOptional(assets, 2, "sfx/score.wav")
-            loadOptional(assets, 3, "sfx/hit.wav")
-            loadOptional(assets, 4, "sfx/jump.wav")
+            loadFromManifest(assets)
         } else {
             Log.w(TAG, "AAudio failed to initialize; SFX disabled")
         }
     }
 
-    private fun loadOptional(assets: AssetManager, slot: Int, path: String) {
-        try {
-            val bytes = assets.open(path).use { it.readBytes() }
-            if (AudioNative.nativeLoadWav(slot, bytes)) {
-                Log.i(TAG, "Loaded SFX $path (bit=${1 shl slot}, bytes=${bytes.size})")
-            } else {
-                Log.w(TAG, "Unsupported WAV format: $path")
+    private fun loadFromManifest(assets: AssetManager) {
+        val manifest = AssetManifest.read(assets)
+        for (entry in manifest.audio) {
+            if (entry.slot < 0 || entry.slot >= MAX_CLIPS) {
+                throw IllegalStateException(
+                    "Manifest audio '${entry.path}' has invalid slot=${entry.slot} (must be 0..${MAX_CLIPS - 1})"
+                )
             }
-        } catch (_: Throwable) {
-            // Optional asset absent for this game.
+            if (entry.kind.equals("music", ignoreCase = true)) {
+                Log.i(TAG, "Manifest music registered (streaming playback pending): ${entry.path} slot=${entry.slot}")
+                continue
+            }
+            val bytes = try {
+                assets.open(entry.path).use { it.readBytes() }
+            } catch (_: FileNotFoundException) {
+                throw IllegalStateException(
+                    "Manifest references missing audio asset '${entry.path}'. Re-run asset packer."
+                )
+            }
+            if (AudioNative.nativeLoadWav(entry.slot, bytes)) {
+                Log.i(TAG, "Loaded SFX ${entry.path} (slot=${entry.slot}, bit=${1 shl entry.slot}, bytes=${bytes.size})")
+            } else {
+                Log.w(TAG, "Unsupported WAV format for manifest audio: ${entry.path} (slot=${entry.slot})")
+            }
         }
     }
 
@@ -69,5 +80,6 @@ class AudioEngine(assets: AssetManager) {
 
     companion object {
         private const val TAG = "Blood2DAudio"
+        private const val MAX_CLIPS = 16
     }
 }
