@@ -1,0 +1,693 @@
+namespace gem_catcher
+
+pub const ABI_VERSION: u32 = 7
+priv const MAX_ITEMS: u64 = 12
+priv const MAX_PARTICLES: u64 = 24
+priv const ITEM_NONE: u32 = 0
+priv const ITEM_GEM: u32 = 1
+priv const ITEM_HAZARD: u32 = 2
+priv const MAX_LIVES: u32 = 3
+
+priv const BASKET_PATH: str = "basket.aseprite"
+priv const GEM_PATH: str = "gem.aseprite"
+priv const HAZARD_PATH: str = "hazard.aseprite"
+
+@repr(C) @derive(Copy)
+pub struct FallingItem {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub size: f32 = 0.0
+    pub kind: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct Particle {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub life: f32 = 0.0
+    pub max_life: f32 = 0.35
+    pub kind: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct GameState {
+    pub player_x: f32 = 0.0
+    pub player_y: f32 = 0.0
+    pub player_w: f32 = 0.0
+    pub player_h: f32 = 0.0
+    pub target_x: f32 = 0.0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub anim_time: f32 = 0.0
+    pub spawn_timer: f32 = 0.0
+    pub hit_flash: f32 = 0.0
+    pub shake_time: f32 = 0.0
+    pub score: u32 = 0
+    pub best_score: u32 = 0
+    pub lives: u32 = 3
+    pub rng_state: u32 = 0x51A7C0DEu32
+    pub scene: u32 = 0
+    pub initialized: u32 = 0
+    pub paused: u32 = 0
+    pub touch_count: u32 = 0
+    pub catch_count: u32 = 0
+    pub tick_count: u32 = 0
+    pub pending_sfx: u32 = 0
+    pub touches: blood2d.input.TouchTracker = blood2d.input.TouchTracker {}
+    pub items: [FallingItem; 12] = [
+        FallingItem {}, FallingItem {}, FallingItem {}, FallingItem {},
+        FallingItem {}, FallingItem {}, FallingItem {}, FallingItem {},
+        FallingItem {}, FallingItem {}, FallingItem {}, FallingItem {},
+    ]
+    pub particles: [Particle; 24] = [
+        Particle {}, Particle {}, Particle {}, Particle {},
+        Particle {}, Particle {}, Particle {}, Particle {},
+        Particle {}, Particle {}, Particle {}, Particle {},
+        Particle {}, Particle {}, Particle {}, Particle {},
+        Particle {}, Particle {}, Particle {}, Particle {},
+        Particle {}, Particle {}, Particle {}, Particle {},
+    ]
+}
+
+extern service StateSlot {
+    fn ptr() -> std.ffi.MutPtr<GameState> = "blood2d_state_slot"
+}
+
+extern service AssetSlot {
+    fn ptr() -> std.ffi.MutPtr<blood2d.assets.AssetTable> = "blood2d_asset_slot"
+}
+
+@overflow(wrap)
+priv fn next_u32(mut s: GameState) -> u32 {
+    let x = s.rng_state
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    s.rng_state = if x == 0 { 0x9E3779B9u32 } else { x }
+    s.rng_state
+}
+
+priv fn rand_unit(mut s: GameState) -> f32 {
+    (next_u32(mut s) & 0xFFFFu32).to_f32() / 65535.0
+}
+
+priv fn u32_digit_count(value: u32) -> u32 {
+    if value == 0 { return 1u32 }
+    let digits: u32 = 0
+    let v = value
+    while v > 0 {
+        v /= 10u32
+        digits += 1u32
+    }
+    digits
+}
+
+priv fn clear_entities(mut s: GameState) {
+    for i in 0..MAX_ITEMS {
+        s.items[i] = FallingItem {}
+    }
+    for i in 0..MAX_PARTICLES {
+        s.particles[i] = Particle {}
+    }
+}
+
+priv fn start_round(mut s: GameState) {
+    clear_entities(mut s)
+    s.score = 0
+    s.catch_count = 0
+    s.lives = MAX_LIVES
+    s.spawn_timer = 0.25
+    s.hit_flash = 0.0
+    s.shake_time = 0.0
+    s.player_x = (s.width - s.player_w) * 0.5
+    s.target_x = s.player_x
+    s.scene = blood2d.scene.SceneKind.Playing.to_u32()
+    s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_TAP)
+}
+
+priv fn spawn_burst(mut s: GameState, cx: f32, cy: f32, kind: u32, count: u64) {
+    let spawned: u64 = 0
+    for i in 0..MAX_PARTICLES {
+        if spawned >= count { return }
+        if s.particles[i].life <= 0.0 {
+            let rx = (rand_unit(mut s) - 0.5) * 2.0
+            let ry = rand_unit(mut s)
+            let speed = s.width * (0.28 + rand_unit(mut s) * 0.42)
+            s.particles[i] = Particle {
+                x: cx,
+                y: cy,
+                vx: rx * speed,
+                vy: -(0.35 + ry * 0.65) * speed,
+                life: 0.36,
+                max_life: 0.36,
+                kind,
+            }
+            spawned += 1
+        }
+    }
+}
+
+priv fn spawn_item(mut s: GameState) {
+    for i in 0..MAX_ITEMS {
+        if s.items[i].kind == ITEM_NONE {
+            let short_side = blood2d.math.min_f32(s.width, s.height)
+            let sz = blood2d.math.clamp_f32(short_side * 0.095, 56.0, 128.0)
+            let margin = 24.0
+            let usable = blood2d.math.max_f32(1.0, s.width - sz - margin * 2.0)
+            let hazard_chance = blood2d.math.clamp_f32(0.28 + (s.score.to_f32() / 500.0), 0.28, 0.52)
+            let kind = if rand_unit(mut s) < hazard_chance { ITEM_HAZARD } else { ITEM_GEM }
+            let speed_scale = blood2d.math.clamp_f32(0.30 + s.score.to_f32() * 0.00055, 0.30, 0.66)
+            let jitter = 0.85 + rand_unit(mut s) * 0.35
+            s.items[i] = FallingItem {
+                x: margin + rand_unit(mut s) * usable,
+                y: -sz,
+                vy: s.height * speed_scale * jitter,
+                size: sz,
+                kind,
+            }
+            return
+        }
+    }
+}
+
+priv fn sim_init(mut s: GameState, width: u32, height: u32) -> i32 {
+    if width == 0 || height == 0 { return -1 }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let short_side = blood2d.math.min_f32(w, h)
+    let pw = blood2d.math.clamp_f32(short_side * 0.16, 96.0, 210.0)
+    let ph = pw
+    let py = h - ph - blood2d.math.max_f32(96.0, h * 0.09)
+
+    if s.initialized == 0 {
+        s = GameState {
+            player_x: (w - pw) * 0.5,
+            player_y: py,
+            player_w: pw,
+            player_h: ph,
+            target_x: (w - pw) * 0.5,
+            width: w,
+            height: h,
+            scene: blood2d.scene.SceneKind.Menu.to_u32(),
+            initialized: 1,
+        }
+    } else {
+        s.width = w
+        s.height = h
+        s.player_w = pw
+        s.player_h = ph
+        s.player_y = py
+        let max_x = blood2d.math.max_f32(0.0, w - pw)
+        s.player_x = blood2d.math.clamp_f32(s.player_x, 0.0, max_x)
+        s.target_x = blood2d.math.clamp_f32(s.target_x, 0.0, max_x)
+    }
+    0
+}
+
+priv fn sim_update(mut s: GameState, delta_seconds: f32) {
+    if s.initialized == 0 || s.paused != 0 { return }
+    let dt = blood2d.core.clamp_dt(delta_seconds, blood2d.core.DEFAULT_MAX_DT)
+    if dt <= 0.0 { return }
+
+    s.anim_time += dt
+    s.tick_count += 1
+    if s.hit_flash > 0.0 { s.hit_flash = blood2d.math.max_f32(0.0, s.hit_flash - dt) }
+    if s.shake_time > 0.0 { s.shake_time = blood2d.math.max_f32(0.0, s.shake_time - dt) }
+
+    // Update burst particles in every active scene.
+    for i in 0..MAX_PARTICLES {
+        if s.particles[i].life > 0.0 {
+            s.particles[i].x += s.particles[i].vx * dt
+            s.particles[i].y += s.particles[i].vy * dt
+            s.particles[i].vy += s.height * 1.15 * dt
+            s.particles[i].life = blood2d.math.max_f32(0.0, s.particles[i].life - dt)
+        }
+    }
+
+    let scene = blood2d.scene.scene_from_u32(s.scene)
+    if !(scene is .Playing) {
+        let max_x = blood2d.math.max_f32(0.0, s.width - s.player_w)
+        let phase = (s.anim_time * 0.65) - (s.anim_time * 0.65).to_i64().to_f32()
+        let tri = if phase < 0.5 { phase * 2.0 } else { (1.0 - phase) * 2.0 }
+        s.player_x = max_x * (0.15 + tri * 0.70)
+        return
+    }
+
+    // Smooth horizontal follow toward the active pointer (zero lag feel).
+    let active = s.touches.first_active()
+    let max_x = blood2d.math.max_f32(0.0, s.width - s.player_w)
+    if active.active != 0 {
+        s.target_x = blood2d.math.clamp_f32(active.x - s.player_w * 0.5, 0.0, max_x)
+    }
+    let follow = blood2d.math.clamp_f32(dt * 18.0, 0.0, 1.0)
+    s.player_x = blood2d.math.lerp_f32(s.player_x, s.target_x, follow)
+
+    // Spawn falling gems & hazards at an escalating pace.
+    s.spawn_timer -= dt
+    if s.spawn_timer <= 0.0 {
+        spawn_item(mut s)
+        s.spawn_timer = blood2d.math.clamp_f32(0.84 - s.score.to_f32() * 0.0009, 0.34, 0.84)
+    }
+
+    let pad = s.player_w * 0.12
+    let p_box = blood2d.math.Rect.new(
+        s.player_x + pad,
+        s.player_y + s.player_h * 0.22,
+        s.player_w - pad * 2.0,
+        s.player_h * 0.65,
+    )
+
+    for i in 0..MAX_ITEMS {
+        let item = s.items[i]
+        if item.kind == ITEM_NONE { continue }
+        item.y += item.vy * dt
+        s.items[i] = item
+
+        let ipad = item.size * 0.14
+        let i_box = blood2d.math.Rect.new(
+            item.x + ipad,
+            item.y + ipad,
+            item.size - ipad * 2.0,
+            item.size - ipad * 2.0,
+        )
+
+        if blood2d.collision.rect_overlaps(p_box, i_box) {
+            let cx = item.x + item.size * 0.5
+            let cy = item.y + item.size * 0.5
+            s.items[i] = FallingItem {}
+            if item.kind == ITEM_GEM {
+                s.score += 10
+                s.catch_count += 1
+                if s.score > s.best_score { s.best_score = s.score }
+                s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_SCORE)
+                spawn_burst(mut s, cx, cy, ITEM_GEM, 8)
+            } else {
+                s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_HIT)
+                s.hit_flash = 0.26
+                s.shake_time = 0.22
+                spawn_burst(mut s, cx, cy, ITEM_HAZARD, 10)
+                if s.lives <= 1 {
+                    s.lives = 0
+                    s.scene = blood2d.scene.SceneKind.GameOver.to_u32()
+                    return
+                } else {
+                    s.lives -= 1
+                }
+            }
+        } else if item.y > s.height + item.size {
+            s.items[i] = FallingItem {}
+        }
+    }
+}
+
+priv fn sim_touch(mut s: GameState, action: i32, pointer_id: i32, x: f32, y: f32) {
+    if s.initialized == 0 { return }
+    s.touches.apply(action, pointer_id, x, y)
+    let act = blood2d.input.touch_action_from_raw(action)
+    let scene = blood2d.scene.scene_from_u32(s.scene)
+
+    if act is .Down {
+        s.touch_count += 1
+        if scene is .Menu || scene is .GameOver {
+            start_round(mut s)
+            return
+        }
+    }
+
+    if (act is .Down || act is .Move) && scene is .Playing {
+        let max_x = blood2d.math.max_f32(0.0, s.width - s.player_w)
+        s.target_x = blood2d.math.clamp_f32(x - s.player_w * 0.5, 0.0, max_x)
+    }
+}
+
+priv fn draw_named_sprite(
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    entry: blood2d.assets.AssetEntry,
+    rect: blood2d.math.Rect,
+    time_s: f32,
+    fallback: blood2d.math.Color,
+    tint: blood2d.math.Color,
+) -> u64 {
+    if entry.slot > 0 {
+        let idx = entry.clip().sample(time_s)
+        let uv = entry.frame_uv(idx)
+        blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.sprite_cmd(entry.slot, rect, uv, tint))
+    } else {
+        blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.quad_cmd(rect, fallback))
+    }
+}
+
+priv fn draw_label_u32_centered(
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    label: [u8],
+    value: u32,
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    label_color: blood2d.math.Color,
+    value_color: blood2d.math.Color,
+) -> u64 {
+    let lw = blood2d.graphics.measure_text_width(label, scale)
+    let dw = (u32_digit_count(value).to_f32() * 6.0 - 1.0) * scale
+    let gap = scale * 2.0
+    let start_x = center_x - (lw + gap + dw) * 0.5
+    let n = blood2d.graphics.draw_text(mut out, count, label, start_x, y, scale, label_color)
+    blood2d.graphics.draw_u32(mut out, n, value, start_x + lw + gap, y, scale, value_color)
+}
+
+@overflow(wrap)
+priv fn star_hash(seed: u32) -> u32 {
+    let x = seed * 747796405u32 + 2891336453u32
+    let w = ((x >> ((x >> 28u32) + 4u32)) ^ x) * 277803737u32
+    (w >> 22u32) ^ w
+}
+
+priv fn build_draw_commands(
+    s: GameState,
+    assets: blood2d.assets.AssetTable,
+    mut out: [blood2d.graphics.DrawCmd],
+) -> u32 {
+    if s.initialized == 0 { return 0 }
+    let n: u64 = 0
+    let basket = assets.find(BASKET_PATH)
+    let gem = assets.find(GEM_PATH)
+    let hazard = assets.find(HAZARD_PATH)
+
+    let shake_x = if s.shake_time > 0.0 {
+        let wave = (s.tick_count % 2)
+        if wave == 0 { -10.0 } else { 10.0 }
+    } else { 0.0 }
+
+    let white = blood2d.math.Color.white()
+    let slate = blood2d.math.Color.from_hex(0xCBD5E1, 1.0)
+    let muted = blood2d.math.Color.from_hex(0x64748B, 1.0)
+    let green = blood2d.math.Color.from_hex(0x4ADE80, 1.0)
+    let red = blood2d.math.Color.from_hex(0xFB7185, 1.0)
+    let cyan = blood2d.math.Color.from_hex(0x38BDF8, 1.0)
+
+    // 1. Subtle drifting starfield backdrop (zero allocated state).
+    let star_color = blood2d.math.Color.from_hex(0x334155, 1.0)
+    for i in 0..20u32 {
+        let fx = (star_hash(i * 3 + 1) & 0xFFFFu32).to_f32() / 65535.0
+        let fy = (star_hash(i * 3 + 2) & 0xFFFFu32).to_f32() / 65535.0
+        let spd = 28.0 + ((star_hash(i * 3 + 3) & 0xFFu32).to_f32() / 255.0) * 56.0
+        let raw_y = fy * s.height + s.anim_time * spd
+        let k = (raw_y / s.height).to_i64().to_f32()
+        let sy = raw_y - k * s.height
+        let sz = if i % 4 == 0 { 6.0 } else { 4.0 }
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(fx * s.width, sy, sz, sz), star_color))
+    }
+
+    // 2. Floor rail and catcher shadow (batched with starfield on slot 0).
+    let floor_y = s.player_y + s.player_h - 8.0
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(blood2d.math.Rect.new(0.0, floor_y, s.width, 4.0), blood2d.math.Color.from_hex(0x1E293B, 1.0)),
+    )
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(
+            blood2d.math.Rect.new(s.player_x + shake_x + s.player_w * 0.14, s.player_y + s.player_h - 2.0, s.player_w * 0.72, 12.0),
+            blood2d.math.Color.rgba(0.0, 0.0, 0.0, 0.45),
+        ),
+    )
+
+    // 3. Falling gems & hazards (share atlas slot 1 with catcher for 1 sprite draw call).
+    for i in 0..MAX_ITEMS {
+        let item = s.items[i]
+        if item.kind == ITEM_NONE { continue }
+        let rect = blood2d.math.Rect.new(item.x + shake_x, item.y, item.size, item.size)
+        if item.kind == ITEM_GEM {
+            n = draw_named_sprite(mut out, n, gem, rect, s.anim_time + i.to_f32() * 0.13, green, white)
+        } else {
+            n = draw_named_sprite(mut out, n, hazard, rect, s.anim_time + i.to_f32() * 0.17, red, white)
+        }
+    }
+
+    // 4. Player catcher sprite.
+    let p_tint = if s.hit_flash > 0.0 { red } else { white }
+    n = draw_named_sprite(
+        mut out, n, basket,
+        blood2d.math.Rect.new(s.player_x + shake_x, s.player_y, s.player_w, s.player_h),
+        s.anim_time, cyan, p_tint,
+    )
+
+    // 5. Burst particles.
+    for i in 0..MAX_PARTICLES {
+        let p = s.particles[i]
+        if p.life <= 0.0 { continue }
+        let alpha = p.life / p.max_life
+        let sz = 8.0 + alpha * 10.0
+        let base_c = if p.kind == ITEM_GEM { green } else { red }
+        n = blood2d.graphics.push_cmd(
+            mut out, n,
+            blood2d.graphics.quad_cmd(
+                blood2d.math.Rect.new(p.x - sz * 0.5, p.y - sz * 0.5, sz, sz),
+                blood2d.math.Color.with_alpha(base_c, alpha),
+            ),
+        )
+    }
+
+    // 6. Red edge flash on damage.
+    if s.hit_flash > 0.0 {
+        let fa = s.hit_flash * 0.9
+        n = blood2d.graphics.push_cmd(
+            mut out, n,
+            blood2d.graphics.quad_cmd(blood2d.math.Rect.new(0.0, 0.0, s.width, s.height), blood2d.math.Color.with_alpha(red, fa)),
+        )
+    }
+
+    // 7. Pure-Blood bitmap HUD & scene overlays.
+    let cx = s.width * 0.5
+    let title_scale = blood2d.math.clamp_f32(s.width / 115.0, 5.0, 10.0)
+    let ui_scale = blood2d.math.clamp_f32(s.width / 220.0, 3.5, 6.0)
+    let small_scale = blood2d.math.max_f32(2.5, ui_scale * 0.7)
+    let scene = blood2d.scene.scene_from_u32(s.scene)
+
+    if scene is .Menu {
+        let preview_sz = blood2d.math.clamp_f32(s.width * 0.14, 96.0, 168.0)
+        n = draw_named_sprite(mut out, n, gem, blood2d.math.Rect.new(cx - preview_sz * 1.15, s.height * 0.30, preview_sz, preview_sz), s.anim_time, green, white)
+        n = draw_named_sprite(mut out, n, hazard, blood2d.math.Rect.new(cx + preview_sz * 0.15, s.height * 0.30, preview_sz, preview_sz), s.anim_time, red, white)
+        n = blood2d.graphics.draw_text_centered(mut out, n, "GEM CATCHER", cx, s.height * 0.42, title_scale, cyan)
+        n = blood2d.graphics.draw_text_centered(mut out, n, "CATCH GREEN", cx, s.height * 0.49, small_scale, green)
+        n = blood2d.graphics.draw_text_centered(mut out, n, "DODGE RED", cx, s.height * 0.525, small_scale, red)
+        let blink = ((s.anim_time * 2.4).to_u32() % 2) == 0
+        let prompt_c = if blink { slate } else { muted }
+        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP TO PLAY", cx, s.height * 0.62, ui_scale, prompt_c)
+    } else if scene is .Playing {
+        let hud_y = s.height * 0.195
+        n = draw_label_u32_centered(mut out, n, "SCORE:", s.score, cx, hud_y, ui_scale, slate, green)
+        n = draw_label_u32_centered(mut out, n, "BEST:", s.best_score, cx, hud_y + blood2d.graphics.text_height(ui_scale) + 18.0, small_scale, muted, slate)
+        // Lives indicator pips centered below BEST.
+        let pip_sz = 20.0
+        let pip_gap = 16.0
+        let total_w = MAX_LIVES.to_f32() * pip_sz + (MAX_LIVES - 1).to_f32() * pip_gap
+        let px0 = cx - total_w * 0.5
+        let py0 = hud_y + blood2d.graphics.text_height(ui_scale) + blood2d.graphics.text_height(small_scale) + 38.0
+        for i in 0..MAX_LIVES {
+            let pc = if i < s.lives { red } else { blood2d.math.Color.from_hex(0x1E293B, 1.0) }
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(px0 + i.to_f32() * (pip_sz + pip_gap), py0, pip_sz, pip_sz), pc))
+        }
+    } else if scene is .GameOver {
+        let panel_h = s.height * 0.30
+        let panel_y = s.height * 0.35
+        n = blood2d.graphics.push_cmd(
+            mut out, n,
+            blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.width * 0.08, panel_y, s.width * 0.84, panel_h), blood2d.math.Color.rgba(0.05, 0.07, 0.10, 0.88)),
+        )
+        n = blood2d.graphics.draw_text_centered(mut out, n, "GAME OVER", cx, panel_y + 44.0, title_scale * 0.9, red)
+        n = draw_label_u32_centered(mut out, n, "SCORE:", s.score, cx, panel_y + 150.0, ui_scale, slate, green)
+        n = draw_label_u32_centered(mut out, n, "BEST:", s.best_score, cx, panel_y + 220.0, small_scale, muted, slate)
+        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP TO RETRY", cx, panel_y + panel_h - 88.0, ui_scale * 0.85, cyan)
+    }
+
+    n.to_u32()
+}
+
+priv fn load_state() -> GameState needs { StateSlot, std.Unsafe } { StateSlot.ptr().read() }
+priv fn store_state(move s: GameState) needs { StateSlot, std.Unsafe } { StateSlot.ptr().write(move s) }
+priv fn load_assets() -> blood2d.assets.AssetTable needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().read() }
+priv fn store_assets(move t: blood2d.assets.AssetTable) needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().write(move t) }
+
+@export("game_abi_version") pub fn abi_version() -> u32 { ABI_VERSION }
+
+@export("game_init")
+pub fn init(width: u32, height: u32) -> i32 {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        let rc = sim_init(mut s, width, height)
+        store_state(move s)
+        rc
+    }
+}
+
+@export("game_update")
+pub fn update(delta_seconds: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_update(mut s, delta_seconds)
+        store_state(move s)
+    }
+}
+
+@export("game_touch")
+pub fn touch(action: i32, pointer_id: i32, x: f32, y: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_touch(mut s, action, pointer_id, x, y)
+        store_state(move s)
+    }
+}
+
+@export("game_snapshot")
+pub fn snapshot(mut out: blood2d.core.FrameSnapshot) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        out = blood2d.core.FrameSnapshot {
+            x: s.player_x,
+            y: s.player_y,
+            size: s.player_w,
+            vx: 0.0,
+            r: 0.22,
+            g: 0.74,
+            b: 0.97,
+            width: s.width,
+            height: s.height,
+            paused: s.paused,
+            initialized: s.initialized,
+            touch_count: s.touch_count,
+            bounce_count: s.catch_count,
+            tick_count: s.tick_count,
+            draw_count: 1,
+            scene: s.scene,
+            sfx_mask: s.pending_sfx,
+        }
+        if s.pending_sfx != 0 {
+            s.pending_sfx = blood2d.audio.SFX_NONE
+            store_state(move s)
+        }
+    }
+}
+
+@export("game_render_commands")
+pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
+    provide { StateSlot, AssetSlot, std.Unsafe } {
+        build_draw_commands(load_state(), load_assets(), mut out)
+    }
+}
+
+@export("game_set_stress_count")
+pub fn set_stress_count(_count: u32) {}
+
+@export("game_register_asset")
+pub fn register_asset(
+    slot: u32,
+    path: [u8],
+    width: u32,
+    height: u32,
+    frame_count: u32,
+    frame_duration_ms: u32,
+    loop_mode: u32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, u0, v0, u1, v1)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_decode_aseprite")
+pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: blood2d.assets.AseInfo) -> i32 {
+    let sprite = blood2d.assets.parse_aseprite(src) catch { _ => return -1 }
+    let fc = sprite.frames.len().to_u32()
+    if fc == 0 || sprite.width == 0 || sprite.height == 0 { return -2 }
+    let dur_ms = sprite.frames[0].duration_ms.to_u32()
+    let loop_mode = if sprite.tags.len() > 0 { sprite.tags[0].direction.to_u32() } else { 0u32 }
+    out_info = blood2d.assets.AseInfo {
+        strip_width: sprite.width.to_u32() * fc,
+        height: sprite.height.to_u32(),
+        frame_count: fc,
+        frame_duration_ms: dur_ms,
+        loop_mode,
+    }
+    let strip = sprite.pack_strip_rgba()
+    if strip.len() > out_rgba.len() { return strip.len().to_i32() }
+    for i in 0..strip.len() { out_rgba[i] = strip[i] }
+    0
+}
+
+@export("game_pause")
+pub fn pause() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 1
+        store_state(move s)
+    }
+}
+
+@export("game_resume")
+pub fn resume() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 0
+        store_state(move s)
+    }
+}
+
+@export("game_shutdown")
+pub fn shutdown() {
+    provide { StateSlot, std.Unsafe } {
+        store_state(GameState {})
+    }
+}
+
+test "gem catcher transitions scenes, resolves 3 named sprites, scores, hits, and retries" {
+    assert std.mem.size_of<GameState>() <= 4096
+    let s = GameState {}
+    let assets = blood2d.assets.AssetTable {}
+    assert assets.register(BASKET_PATH, 1, 16, 16, 2, 180, 0) == 0
+    assert assets.register(GEM_PATH, 2, 16, 16, 2, 160, 2) == 0
+    assert assets.register(HAZARD_PATH, 3, 16, 16, 2, 120, 2) == 0
+
+    assert sim_init(mut s, 1080, 2400) == 0
+    assert blood2d.scene.scene_from_u32(s.scene) is .Menu
+
+    // Tap starts game; drag moves target horizontally.
+    sim_touch(mut s, 0, 0, 540.0, 1200.0)
+    assert blood2d.scene.scene_from_u32(s.scene) is .Playing
+    assert blood2d.audio.has(s.pending_sfx, blood2d.audio.SFX_TAP)
+    sim_touch(mut s, 2, 0, 200.0, 1200.0)
+    sim_update(mut s, 0.05)
+    assert s.player_x < 450.0
+
+    // Gem overlap awards points and SFX_SCORE.
+    s.pending_sfx = 0
+    s.items[0] = FallingItem { x: s.player_x + 10.0, y: s.player_y + 10.0, vy: 100.0, size: 64.0, kind: ITEM_GEM }
+    sim_update(mut s, 0.016)
+    assert s.score == 10 && s.best_score == 10 && s.catch_count == 1
+    assert blood2d.audio.has(s.pending_sfx, blood2d.audio.SFX_SCORE)
+
+    // Three hazard hits end the round and preserve best_score on retry.
+    s.lives = 1
+    s.pending_sfx = 0
+    s.items[0] = FallingItem { x: s.player_x + 10.0, y: s.player_y + 10.0, vy: 100.0, size: 64.0, kind: ITEM_HAZARD }
+    sim_update(mut s, 0.016)
+    assert s.lives == 0 && blood2d.scene.scene_from_u32(s.scene) is .GameOver
+    assert blood2d.audio.has(s.pending_sfx, blood2d.audio.SFX_HIT)
+
+    let cmds: [blood2d.graphics.DrawCmd; 512] = [blood2d.graphics.DrawCmd {}; 512]
+    assert build_draw_commands(s, assets, mut cmds) > 20
+
+    sim_touch(mut s, 0, 0, 540.0, 1200.0)
+    assert blood2d.scene.scene_from_u32(s.scene) is .Playing && s.score == 0 && s.best_score == 10 && s.lives == 3
+}

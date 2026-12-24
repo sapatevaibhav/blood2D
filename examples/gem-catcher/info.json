@@ -1,0 +1,9 @@
+{
+  "app_name": "Gem Catcher",
+  "app_id": "dev.blood2d.gemcatcher",
+  "version_name": "0.1.0",
+  "version_code": 1,
+  "orientation": "portrait",
+  "renderer": "vulkan",
+  "min_sdk": 28
+}

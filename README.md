@@ -59,8 +59,9 @@ blood2d doctor
 # 2. Run Blood unit tests & typecheck across the workspace
 blood2d check
 
-# 3. Build, install, and launch the example game (default: Vulkan)
+# Build, install, and launch either sample game (default: Vulkan)
 blood2d run examples/moving-hero
+blood2d run examples/gem-catcher
 
 # Override backend, build an AAB bundle, or run the 1,000-sprite stress benchmark
 blood2d build examples/moving-hero --renderer gles3
@@ -86,13 +87,14 @@ blood2d init examples/my-game --name "My Game" --renderer vulkan
   "version_code": 5,
   "orientation": "portrait",
   "renderer": "vulkan",
-  "min_sdk": 28
+  "min_sdk": 28,
+  "debug_hud": true
 }
 ```
 
-If `app_name` is omitted, it falls back to `package.blood`'s `name`. Setting `"renderer"` to `"vulkan"` (default), `"gles3"`, or `"auto"` compiles **only** the selected backend(s) via Gradle source sets and CMake `-DBLOOD2D_ENABLE_VULKAN`.
+If `app_name` is omitted, it falls back to `package.blood`'s `name`. Setting `"renderer"` to `"vulkan"` (default), `"gles3"`, or `"auto"` compiles **only** the selected backend(s) via Gradle source sets and CMake `-DBLOOD2D_ENABLE_VULKAN`. Set `"debug_hud": false` to hide the FPS/telemetry overlay while keeping `Blood2DPerf` logcat output.
 
-Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.heif`, `.heic`) inside `assets/` is auto-discovered, uploaded into texture slots `1..31` (slot `0` is a `1×1` white texture for solid quads), and registered by relative path in Blood's `AssetTable` so game code looks up sprites by name (`assets.find("hero.aseprite")`) instead of hardcoded slot indices. WAV files under `assets/sfx/` are auto-loaded into `AAudio`.
+Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.heif`, `.heic`) inside `assets/` is auto-discovered, shelf-packed into a power-of-two RGBA8 texture atlas on GPU slot `1` (with `1 px` edge extrusion; oversized textures spill to slots `2..31`), and registered by relative path + UV bounds in Blood's 64-entry `AssetTable` so game code looks up sprites by name (`assets.find("hero.aseprite")`) and draws them via `entry.frame_uv(idx)` in a single sprite batch. WAV files under `assets/sfx/` are auto-loaded into `AAudio`.
 
 ## What you get
 
@@ -101,12 +103,12 @@ Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, 
 | `blood2d/math` | `Vec2`, `Rect`, `Color` (with `from_hex` / `with_alpha`), scalar helpers |
 | `blood2d/collision` | AABB, `Circle`, and rect–circle overlap checks |
 | `blood2d/input` | Android `MotionEvent` decoding + 4-pointer `TouchTracker` (`Down`/`Move`/`Up`/`Cancel`) |
-| `blood2d/scene` | `SceneKind` lifecycle enum |
-| `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v6) |
+| `blood2d/scene` | `SceneKind` lifecycle enum (`Menu`, `Playing`, `Paused`, `GameOver`) |
+| `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v7) |
 | `blood2d/graphics` | `@repr(C)` `DrawCmd` sprite/quad batcher, strip UVs, and run-length 5×7 bitmap text/HUD (`draw_text`, `draw_u32`) |
 | `blood2d/animation` | `LoopMode` (`Forward`, `Reverse`, `PingPong`) and `Clip.sample()` |
 | `blood2d/audio` | One-shot `SFX_*` event bitmask (`trigger`, `has`, `drain`) |
-| `blood2d/assets` | Image sniffer, pure-Blood Aseprite (`.ase`/`.aseprite`) parser with zlib decompression, and named `AssetTable` registry |
+| `blood2d/assets` | Image sniffer, pure-Blood Aseprite parser with zlib decompression, `ShelfPacker` atlas builder (`blit_rgba_into`), and 64-entry `AssetTable` with atlas UV sub-rects (`frame_uv`) |
 
 ## Architecture
 
@@ -127,7 +129,7 @@ blood2d/          FRAMEWORK: Blood SDK package + csrc/game_slot.c
 runtime/android/  FRAMEWORK: Clean Android host template (zero game assets)
 tools/            blood2d CLI & build-blood-android.sh
 docs/             Vulkan evaluation & README screenshots
-examples/         Sample games (moving-hero)
+examples/         Sample games (moving-hero, gem-catcher)
 workspace.blood   Pinned Blood 0.0.22 workspace
 idea.md           Specification & roadmap
 ```
@@ -138,16 +140,17 @@ This project is actively **work in progress**. Known gaps today:
 
 - Android `arm64-v8a` only (API 28+); no iOS, desktop, or x86_64 emulator ABI yet.
 - Tested on two physical Qualcomm Adreno devices (**OnePlus CPH2793 / Adreno 825 / Android 16** and **vivo V2247 / Adreno 610 / Android 15**); non-Adreno GPUs (Mali, PowerVR, Xclipse) and Vulkan validation layers are not tested yet.
-- Assets are capped at `31` GPU texture slots (`1..31`); sprite atlas packing is planned next for games with more textures.
+- Packed sprite atlas supports up to `64` named assets (`AssetTable`) in a single power-of-two page up to `2048×2048`; larger images spill onto standalone GPU slots `2..31`.
 - No Gradle Wrapper (`gradlew`) committed yet (`tools/blood2d` uses cached Gradle `8.x` or system `gradle`).
 - Blood itself is pre-alpha (`v0.0.22`) with breaking changes expected before `1.0`.
 
 ### Next on the roadmap
-- [x] Named asset registry (`assets.find("hero.aseprite")`) & per-asset Aseprite clip timing (ABI v6)
+- [x] Named asset registry (`assets.find("hero.aseprite")`) & per-asset Aseprite clip timing
 - [x] Multi-touch `Down`/`Move`/`Up`/`Cancel` forwarding & pure-Blood `TouchTracker`
 - [x] Pure-Blood 5×7 bitmap text & numeric HUD primitives (`draw_text`, `draw_u32`)
-- [ ] Sprite atlas packing & custom font/SDF text support
-- [ ] Full playable sample game (collision, scoring, scenes, SFX, multi-touch)
+- [x] Full playable sample game (`examples/gem-catcher`: 3 Aseprite assets, collision, scoring, scenes, SFX, multi-touch)
+- [x] Shelf-packed sprite atlas & per-asset UV sub-rects (ABI v7, 64 named assets)
+- [ ] Custom font/SDF text support
 - [ ] Vulkan validation-layer checks & GPU timestamp queries
 - [ ] Non-Adreno device benchmarks & release-mode APK profiling
 

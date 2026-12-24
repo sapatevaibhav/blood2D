@@ -39,7 +39,9 @@ class MainActivity : Activity() {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 ),
             )
-            hud.attachTo(this)
+            if (BuildConfig.ENABLE_DEBUG_HUD) {
+                hud.attachTo(this)
+            }
         }
         setContentView(root)
         Log.i("Blood2D", "Started with backend=${renderer.backendName} sprites=$stressSprites")

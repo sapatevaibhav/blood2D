@@ -1,8 +1,8 @@
 namespace blood2d.assets
 
-pub const MAX_ASSETS: u64 = 32
+pub const MAX_ASSETS: u64 = 64
 
-/// Metadata for one uploaded GPU texture slot (static image or packed Aseprite strip).
+/// Metadata for one uploaded sprite (standalone GPU slot OR sub-region inside a packed atlas).
 /// `slot == 0` indicates an empty or missing entry (GPU slot 0 is reserved for solid quads).
 @repr(C) @derive(Copy)
 pub struct AssetEntry {
@@ -13,22 +13,17 @@ pub struct AssetEntry {
     pub frame_count: u32 = 1
     pub frame_duration_ms: u32 = 0
     pub loop_mode: u32 = 0
+    pub u0: f32 = 0.0
+    pub v0: f32 = 0.0
+    pub u1: f32 = 1.0
+    pub v1: f32 = 1.0
 }
 
-/// Fixed-layout registry mapping asset path hashes (e.g. "hero.aseprite") to GPU slots
-/// and animation timing. Fits exactly in Blood2D's 1024-byte `blood2d_asset_slot`.
+/// Fixed-layout registry mapping asset path hashes (e.g. "hero.aseprite") to GPU slots,
+/// atlas UV sub-rects, and animation timing. Fits inside Blood2D's 4096-byte `blood2d_asset_slot`.
 @repr(C) @derive(Copy)
 pub struct AssetTable {
-    pub entries: [AssetEntry; 32] = [
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-        AssetEntry {}, AssetEntry {}, AssetEntry {}, AssetEntry {},
-    ]
+    pub entries: [AssetEntry; 64] = [AssetEntry {}; 64]
 }
 
 /// Computes an FNV-1a 64-bit hash of a relative asset path (remaps 0 to 1 so 0 means empty).
@@ -42,7 +37,7 @@ pub fn path_hash(path: [u8]) -> u64 {
     if h == 0 { 1u64 } else { h }
 }
 
-/// Inserts or updates an asset entry by path hash or GPU slot. Returns 0 on success, -1 if invalid/full.
+/// Inserts or updates an asset entry with full `[0..1]` UV bounds.
 pub fn AssetTable.register(
     mut t: AssetTable,
     path: [u8],
@@ -52,6 +47,25 @@ pub fn AssetTable.register(
     frame_count: u32,
     frame_duration_ms: u32,
     loop_mode: u32,
+) -> i32 {
+    t.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, 0.0, 0.0, 1.0, 1.0)
+}
+
+/// Inserts or updates an asset entry with explicit atlas UV bounds `(u0, v0)-(u1, v1)`.
+/// Note: replaces in place by matching path hash (multiple assets may share the same atlas `slot`).
+pub fn AssetTable.register_region(
+    mut t: AssetTable,
+    path: [u8],
+    slot: u32,
+    width: u32,
+    height: u32,
+    frame_count: u32,
+    frame_duration_ms: u32,
+    loop_mode: u32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
 ) -> i32 {
     if slot == 0 || path.len() == 0 {
         return -1
@@ -66,12 +80,16 @@ pub fn AssetTable.register(
         frame_count: fc,
         frame_duration_ms,
         loop_mode,
+        u0,
+        v0,
+        u1: if u1 > u0 { u1 } else { 1.0 },
+        v1: if v1 > v0 { v1 } else { 1.0 },
     }
 
     let free_idx: u64 = MAX_ASSETS
     for i in 0..MAX_ASSETS {
         let cur = t.entries[i]
-        if cur.key == key || cur.slot == slot {
+        if cur.key == key {
             t.entries[i] = entry
             return 0
         }
@@ -115,33 +133,44 @@ pub fn AssetEntry.clip(e: AssetEntry) -> blood2d.animation.Clip {
     blood2d.animation.Clip.new(0, frames - 1, e.frame_duration_ms.to_u16(), mode)
 }
 
+/// Returns the normalized UV rectangle for `frame_index` inside this asset's atlas region.
+pub fn AssetEntry.frame_uv(e: AssetEntry, frame_index: u32) -> blood2d.math.Rect {
+    let frames = if e.frame_count == 0 { 1u32 } else { e.frame_count }
+    let idx = frame_index % frames
+    let span_u = e.u1 - e.u0
+    let span_v = e.v1 - e.v0
+    let fw = span_u / frames.to_f32()
+    blood2d.math.Rect.new(e.u0 + idx.to_f32() * fw, e.v0, fw, span_v)
+}
+
 /// Looks up an asset by path and returns its animation `Clip`.
 pub fn AssetTable.clip_of(t: AssetTable, path: [u8]) -> blood2d.animation.Clip {
     t.find(path).clip()
 }
 
-test "asset registry fits slot, isolates multiple assets, and updates in place" {
-    assert std.mem.size_of<AssetEntry>() == 32
-    assert std.mem.size_of<AssetTable>() == 1024
+test "asset registry supports shared atlas slots, frame_uv sub-rects, and updates in place" {
+    assert std.mem.size_of<AssetEntry>() == 48
+    assert std.mem.size_of<AssetTable>() == 3072
 
     let table = AssetTable {}
-    assert table.register("bg.png", 1, 1080, 1920, 1, 0, 0) == 0
-    assert table.register("hero.aseprite", 2, 16, 16, 2, 150, 0) == 0
-    assert table.register("enemy.aseprite", 3, 24, 24, 4, 90, 2) == 0
+    assert table.register_region("hero.aseprite", 1, 16, 16, 2, 150, 0, 0.0, 0.0, 0.5, 0.5) == 0
+    assert table.register_region("gem.aseprite", 1, 16, 16, 2, 160, 2, 0.5, 0.0, 1.0, 0.5) == 0
+    assert table.register("bg.png", 2, 1080, 1920, 1, 0, 0) == 0
 
     let hero = table.find("hero.aseprite")
-    let enemy = table.find("enemy.aseprite")
-    assert hero.slot == 2 && hero.frame_count == 2 && hero.frame_duration_ms == 150
-    assert enemy.slot == 3 && enemy.frame_count == 4 && enemy.loop_mode == 2
-    assert table.slot_of("bg.png") == 1
+    let gem = table.find("gem.aseprite")
+    assert hero.slot == 1 && gem.slot == 1
+    assert table.slot_of("bg.png") == 2
     assert table.slot_of("missing.png") == 0
 
-    // Re-registering an existing path replaces its metadata and slot in place.
-    assert table.register("hero.aseprite", 5, 32, 32, 3, 120, 1) == 0
-    let hero2 = table.find("hero.aseprite")
-    assert hero2.slot == 5 && hero2.width == 32 && hero2.frame_count == 3
-    assert hero2.clip().sample(0.0) == 2
+    let h1 = hero.frame_uv(1)
+    assert h1.x == 0.25 && h1.y == 0.0 && h1.w == 0.25 && h1.h == 0.5
+    let g0 = gem.frame_uv(0)
+    assert g0.x == 0.5 && g0.w == 0.25
 
-    // Slot 0 is reserved and rejected.
+    // Re-registering an existing path updates metadata in place without overwriting other entries sharing slot 1.
+    assert table.register("hero.aseprite", 3, 32, 32, 4, 120, 1) == 0
+    assert table.find("hero.aseprite").slot == 3
+    assert table.find("gem.aseprite").slot == 1
     assert table.register("bad.png", 0, 8, 8, 1, 0, 0) == -1
 }

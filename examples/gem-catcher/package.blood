@@ -1,0 +1,24 @@
+Package {
+    name: "gem_catcher"
+    deps: [
+        Dep { name: "blood2d", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "game_abi_version",
+            "game_init",
+            "game_update",
+            "game_touch",
+            "game_snapshot",
+            "game_render_commands",
+            "game_set_stress_count",
+            "game_register_asset",
+            "game_decode_aseprite",
+            "game_pause",
+            "game_resume",
+            "game_shutdown",
+            "blood2d_state_slot",
+            "blood2d_asset_slot",
+        ]
+    }
+}

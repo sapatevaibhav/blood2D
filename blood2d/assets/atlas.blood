@@ -1,0 +1,174 @@
+namespace blood2d.assets
+
+/// Placed sub-rectangle inside a packed sprite atlas page, including normalized UVs.
+@repr(C) @derive(Copy)
+pub struct AtlasRegion {
+    pub x: u32 = 0
+    pub y: u32 = 0
+    pub w: u32 = 0
+    pub h: u32 = 0
+    pub u0: f32 = 0.0
+    pub v0: f32 = 0.0
+    pub u1: f32 = 1.0
+    pub v1: f32 = 1.0
+}
+
+/// Deterministic shelf (row-by-row) rectangle packer for building texture atlases
+/// with edge padding so filtering never bleeds neighboring sprites.
+@repr(C) @derive(Copy)
+pub struct ShelfPacker {
+    pub atlas_w: u32 = 0
+    pub atlas_h: u32 = 0
+    pub padding: u32 = 1
+    pub cursor_x: u32 = 1
+    pub cursor_y: u32 = 1
+    pub row_h: u32 = 0
+}
+
+pub fn ShelfPacker.new(atlas_w: u32, atlas_h: u32, padding: u32) -> ShelfPacker {
+    ShelfPacker {
+        atlas_w,
+        atlas_h,
+        padding,
+        cursor_x: padding,
+        cursor_y: padding,
+        row_h: 0,
+    }
+}
+
+/// Places a `w x h` sprite into the atlas. Returns a region with `w == 0` if it does not fit.
+pub fn ShelfPacker.place(mut p: ShelfPacker, w: u32, h: u32) -> AtlasRegion {
+    if w == 0 || h == 0 || p.atlas_w == 0 || p.atlas_h == 0 {
+        return AtlasRegion { w: 0, h: 0 }
+    }
+    if w + p.padding * 2 > p.atlas_w || h + p.padding * 2 > p.atlas_h {
+        return AtlasRegion { w: 0, h: 0 }
+    }
+
+    if p.cursor_x + w + p.padding > p.atlas_w {
+        p.cursor_x = p.padding
+        p.cursor_y += p.row_h + p.padding
+        p.row_h = 0
+    }
+    if p.cursor_y + h + p.padding > p.atlas_h {
+        return AtlasRegion { w: 0, h: 0 }
+    }
+
+    let x = p.cursor_x
+    let y = p.cursor_y
+    p.cursor_x += w + p.padding
+    if h > p.row_h {
+        p.row_h = h
+    }
+
+    let inv_w = 1.0 / p.atlas_w.to_f32()
+    let inv_h = 1.0 / p.atlas_h.to_f32()
+    AtlasRegion {
+        x,
+        y,
+        w,
+        h,
+        u0: x.to_f32() * inv_w,
+        v0: y.to_f32() * inv_h,
+        u1: (x + w).to_f32() * inv_w,
+        v1: (y + h).to_f32() * inv_h,
+    }
+}
+
+/// Copies an RGBA8 sprite into `dst` at `(dst_x, dst_y)` and optionally extrudes a 1px border
+/// around the rectangle when `extrude` is true and padding exists.
+pub fn blit_rgba_into(
+    mut dst: Vec<u8>,
+    atlas_w: u32,
+    atlas_h: u32,
+    dst_x: u32,
+    dst_y: u32,
+    src: [u8],
+    src_w: u32,
+    src_h: u32,
+    extrude: bool,
+) {
+    if src_w == 0 || src_h == 0 || dst_x + src_w > atlas_w || dst_y + src_h > atlas_h {
+        return
+    }
+    let aw = atlas_w.to_u64()
+    let sw = src_w.to_u64()
+    let sh = src_h.to_u64()
+    let dx0 = dst_x.to_u64()
+    let dy0 = dst_y.to_u64()
+
+    for y in 0..sh {
+        let src_row = y * sw * 4
+        let dst_row = ((dy0 + y) * aw + dx0) * 4
+        for x in 0..(sw * 4) {
+            if src_row + x < src.len() && dst_row + x < dst.len() {
+                dst[dst_row + x] = src[src_row + x]
+            }
+        }
+    }
+
+    if !extrude {
+        return
+    }
+
+    // Extrude top/bottom rows when within atlas bounds.
+    if dy0 > 0 {
+        let dst_top = ((dy0 - 1) * aw + dx0) * 4
+        let src_top = 0u64
+        for x in 0..(sw * 4) {
+            if src_top + x < src.len() && dst_top + x < dst.len() {
+                dst[dst_top + x] = src[src_top + x]
+            }
+        }
+    }
+    if dy0 + sh < atlas_h.to_u64() {
+        let dst_bot = ((dy0 + sh) * aw + dx0) * 4
+        let src_bot = (sh - 1) * sw * 4
+        for x in 0..(sw * 4) {
+            if src_bot + x < src.len() && dst_bot + x < dst.len() {
+                dst[dst_bot + x] = src[src_bot + x]
+            }
+        }
+    }
+    // Extrude left/right columns.
+    for y in 0..sh {
+        if dx0 > 0 {
+            let si = y * sw * 4
+            let di = ((dy0 + y) * aw + (dx0 - 1)) * 4
+            for c in 0..4u64 {
+                if si + c < src.len() && di + c < dst.len() { dst[di + c] = src[si + c] }
+            }
+        }
+        if dx0 + sw < aw {
+            let si = (y * sw + (sw - 1)) * 4
+            let di = ((dy0 + y) * aw + (dx0 + sw)) * 4
+            for c in 0..4u64 {
+                if si + c < src.len() && di + c < dst.len() { dst[di + c] = src[si + c] }
+            }
+        }
+    }
+}
+
+test "shelf packer places regions with padding, wraps rows, and detects overflow" {
+    let p = ShelfPacker.new(64, 64, 2)
+    let r1 = p.place(32, 16)
+    let r2 = p.place(32, 16)
+    let r3 = p.place(16, 16)
+    assert r1.x == 2 && r1.y == 2 && r1.w == 32 && r1.h == 16
+    assert r1.u0 == 2.0 / 64.0 && r1.u1 == 34.0 / 64.0
+    // Second 32px sprite wraps onto the next shelf instead of colliding.
+    assert r2.x == 2 && r2.y == 20
+    assert r3.x == 36 && r3.y == 20
+    // Oversized sprite fails cleanly with w == 0.
+    assert p.place(64, 64).w == 0
+
+    let dst: Vec<u8> = []
+    for _ in 0..(8u64 * 8u64 * 4u64) { dst.push(0u8) }
+    let px = [255u8, 0, 0, 255,   0, 255, 0, 255,   0, 0, 255, 255,   255, 255, 0, 255]
+    blit_rgba_into(mut dst, 8, 8, 2, 2, px, 2, 2, true)
+    // Inner pixel (2,2) is red; extruded top neighbor (2,1) is also red.
+    let i_in = (2u64 * 8 + 2) * 4
+    let i_top = (1u64 * 8 + 2) * 4
+    assert dst[i_in] == 255 && dst[i_in + 3] == 255
+    assert dst[i_top] == 255 && dst[i_top + 3] == 255
+}

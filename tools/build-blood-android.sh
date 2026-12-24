@@ -36,6 +36,7 @@ vals = {
     "ORIENTATION": "portrait",
     "RENDERER": "vulkan",
     "MIN_SDK": "28",
+    "DEBUG_HUD": "true",
 }
 
 info_path = game_dir / "info.json"
@@ -51,10 +52,12 @@ if info_path.exists():
         "orientation": "ORIENTATION",
         "renderer": "RENDERER",
         "min_sdk": "MIN_SDK",
+        "debug_hud": "DEBUG_HUD",
     }
     for json_key, env_key in mapping.items():
         if json_key in data and data[json_key] is not None:
-            vals[env_key] = str(data[json_key])
+            v = data[json_key]
+            vals[env_key] = ("true" if v else "false") if isinstance(v, bool) else str(v)
 
 vals["RENDERER"] = vals["RENDERER"].lower()
 if vals["RENDERER"] not in ("vulkan", "gles3", "auto"):
@@ -79,6 +82,7 @@ while IFS='=' read -r k v; do
     ORIENTATION) ORIENTATION="$v" ;;
     RENDERER) RENDERER="$v" ;;
     MIN_SDK) MIN_SDK="$v" ;;
+    DEBUG_HUD) DEBUG_HUD="$(echo "$v" | tr '[:upper:]' '[:lower:]')" ;;
   esac
 done <<< "$CFG_OUT"
 
@@ -157,6 +161,7 @@ blood2d.versionCode=$VERSION_CODE
 blood2d.orientation=$ORIENTATION
 blood2d.minSdk=$MIN_SDK
 blood2d.renderer=$RENDERER
+blood2d.debugHud=$DEBUG_HUD
 EOF
 
 echo "OK: staged libblood_game.so, generated/game.h, assets/, and generated/android.properties"

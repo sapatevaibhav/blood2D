@@ -2,6 +2,7 @@ Workspace {
     members: [
         "blood2d",
         "examples/moving-hero",
+        "examples/gem-catcher",
     ]
     toolchain: "0.0.22"
 }

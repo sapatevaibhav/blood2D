@@ -181,10 +181,10 @@ EOF
 }
 EOF
 
-  cat > "$dir/game.blood" <<'EOF'
-namespace game
+  cat > "$dir/game.blood" <<EOF
+namespace $pkg_name
 
-pub const ABI_VERSION: u32 = 6
+pub const ABI_VERSION: u32 = 7
 
 @repr(C) @derive(Copy)
 pub struct GameState {
@@ -271,26 +271,17 @@ pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
     }
 }
 
-@repr(C) @derive(Copy)
-pub struct AseInfo {
-    pub strip_width: u32 = 0
-    pub height: u32 = 0
-    pub frame_count: u32 = 0
-    pub frame_duration_ms: u32 = 0
-    pub loop_mode: u32 = 0
-}
-
 @export("game_set_stress_count") pub fn set_stress_count(_count: u32) {}
 @export("game_register_asset")
-pub fn register_asset(slot: u32, path: [u8], width: u32, height: u32, frame_count: u32, frame_duration_ms: u32, loop_mode: u32) -> i32 {
+pub fn register_asset(slot: u32, path: [u8], width: u32, height: u32, frame_count: u32, frame_duration_ms: u32, loop_mode: u32, u0: f32, v0: f32, u1: f32, v1: f32) -> i32 {
     provide { AssetSlot, std.Unsafe } {
         let table = load_assets()
-        let rc = table.register(path, slot, width, height, frame_count, frame_duration_ms, loop_mode)
+        let rc = table.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, u0, v0, u1, v1)
         store_assets(move table)
         rc
     }
 }
-@export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: AseInfo) -> i32 { -1 }
+@export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: blood2d.assets.AseInfo) -> i32 { -1 }
 @export("game_pause") pub fn pause() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 1; store_state(move s) } }
 @export("game_resume") pub fn resume() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 0; store_state(move s) } }
 @export("game_shutdown") pub fn shutdown() { provide { StateSlot, std.Unsafe } { store_state(GameState {}) } }

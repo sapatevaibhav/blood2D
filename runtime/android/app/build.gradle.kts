@@ -27,6 +27,7 @@ val bloodVersionCode = bloodProp("blood2d.versionCode", "1").toInt()
 val bloodOrientation = bloodProp("blood2d.orientation", "portrait")
 val bloodMinSdk = bloodProp("blood2d.minSdk", "28").toInt()
 val bloodRenderer = bloodProp("blood2d.renderer", "vulkan").lowercase()
+val bloodDebugHud = bloodProp("blood2d.debugHud", "true").toBooleanStrictOrNull() ?: true
 val bloodOutputDir = file(bloodProp("blood2d.outputDir", rootProject.file("../../build/outputs").absolutePath))
 
 require(bloodRenderer in setOf("vulkan", "gles3", "auto")) {
@@ -58,6 +59,7 @@ android {
         buildConfigField("String", "RENDERER_MODE", "\"$bloodRenderer\"")
         buildConfigField("boolean", "ENABLE_VULKAN", enableVulkan.toString())
         buildConfigField("boolean", "ENABLE_GLES3", enableGles3.toString())
+        buildConfigField("boolean", "ENABLE_DEBUG_HUD", bloodDebugHud.toString())
 
         ndk {
             abiFilters += listOf("arm64-v8a")

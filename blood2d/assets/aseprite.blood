@@ -1,5 +1,16 @@
 namespace blood2d.assets
 
+/// Fixed-layout metadata returned across the C ABI when Blood decodes an Aseprite file.
+/// Lives in `blood2d.assets` so every game shares `blood2d_assets_AseInfo` regardless of namespace.
+@repr(C) @derive(Copy)
+pub struct AseInfo {
+    pub strip_width: u32 = 0
+    pub height: u32 = 0
+    pub frame_count: u32 = 0
+    pub frame_duration_ms: u32 = 0
+    pub loop_mode: u32 = 0
+}
+
 /// Error returned while parsing Aseprite (.ase / .aseprite) binary sprite files.
 @derive(Copy, Eq)
 pub enum AsepriteError {

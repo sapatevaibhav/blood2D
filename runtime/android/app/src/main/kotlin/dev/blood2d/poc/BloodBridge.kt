@@ -56,7 +56,7 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 6
+    const val EXPECTED_ABI_VERSION: Int = 7
 
     init {
         System.loadLibrary("blood_game")
@@ -78,6 +78,10 @@ object BloodBridge {
         frameCount: Int,
         frameDurationMs: Int,
         loopMode: Int,
+        u0: Float,
+        v0: Float,
+        u1: Float,
+        v1: Float,
     ): Int
     @JvmStatic external fun nativeDecodeAseprite(aseBytes: ByteArray, outMeta: IntArray): ByteArray?
     @JvmStatic external fun nativeSnapshot(outFloats: FloatArray, outInts: IntArray)
@@ -94,6 +98,10 @@ object BloodBridge {
         frameCount: Int = 1,
         frameDurationMs: Int = 0,
         loopMode: Int = 0,
+        u0: Float = 0f,
+        v0: Float = 0f,
+        u1: Float = 1f,
+        v1: Float = 1f,
     ): Int {
         return nativeRegisterAsset(
             slot,
@@ -103,6 +111,10 @@ object BloodBridge {
             frameCount,
             frameDurationMs,
             loopMode,
+            u0,
+            v0,
+            u1,
+            v1,
         )
     }
 

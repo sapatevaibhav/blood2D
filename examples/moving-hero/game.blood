@@ -1,19 +1,9 @@
-namespace game
+namespace moving_hero
 
-pub const ABI_VERSION: u32 = 6
+pub const ABI_VERSION: u32 = 7
 priv const TRAIL_LEN: u64 = 5
 priv const MAX_STRESS_SPRITES: u32 = 2000
 priv const HERO_ASSET_PATH: str = "hero.aseprite"
-
-/// Metadata returned when Blood decodes an Aseprite (.ase / .aseprite) asset on-device.
-@repr(C) @derive(Copy)
-pub struct AseInfo {
-    pub strip_width: u32 = 0
-    pub height: u32 = 0
-    pub frame_count: u32 = 0
-    pub frame_duration_ms: u32 = 0
-    pub loop_mode: u32 = 0
-}
 
 /// Full simulation state kept inside Blood's 256-byte aligned state slot.
 /// Asset timing and GPU slot mapping live separately in `blood2d_asset_slot`.
@@ -198,7 +188,6 @@ priv fn build_stress_commands(
     let target = if s.stress_count > MAX_STRESS_SPRITES { MAX_STRESS_SPRITES } else { s.stress_count }
     let max_out = out.len().to_u32()
     let count = if target < max_out { target } else { max_out }
-    let frames = if hero.frame_count == 0 { 1u32 } else { hero.frame_count }
     let clip = hero.clip()
     let dir_sign = if s.vx < 0.0 { -1.0 } else { 1.0 }
     let n: u64 = 0
@@ -219,7 +208,7 @@ priv fn build_stress_commands(
         let py = 120.0 + ping_pong(raw_y, span_y)
 
         let frame_idx = clip.sample(s.anim_time + hash_unit(base + 3) * 0.5)
-        let uv = blood2d.graphics.strip_frame_uv(frame_idx, frames)
+        let uv = hero.frame_uv(frame_idx)
         let color = palette_color((i + s.color_index) % 4)
         let rect = blood2d.math.Rect.new(px, py, sz, sz)
         let cmd = if hero.slot > 0 {
@@ -305,9 +294,8 @@ priv fn build_draw_commands(
 
     let hero_rect = blood2d.math.Rect.new(s.x, s.y, s.size, s.size)
     let hero_cmd = if hero.slot > 0 {
-        let frames = if hero.frame_count == 0 { 1u32 } else { hero.frame_count }
         let frame_idx = hero.clip().sample(s.anim_time)
-        let uv = blood2d.graphics.strip_frame_uv(frame_idx, frames)
+        let uv = hero.frame_uv(frame_idx)
         let flipped_uv = if s.vx < 0.0 {
             blood2d.math.Rect.new(uv.x + uv.w, uv.y, -uv.w, uv.h)
         } else {
@@ -462,10 +450,14 @@ pub fn register_asset(
     frame_count: u32,
     frame_duration_ms: u32,
     loop_mode: u32,
+    u0: f32,
+    v0: f32,
+    u1: f32,
+    v1: f32,
 ) -> i32 {
     provide { AssetSlot, std.Unsafe } {
         let table = load_assets()
-        let rc = table.register(path, slot, width, height, frame_count, frame_duration_ms, loop_mode)
+        let rc = table.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, u0, v0, u1, v1)
         store_assets(move table)
         rc
     }
@@ -475,7 +467,7 @@ pub fn register_asset(
 /// frames side-by-side into `out_rgba`, and writes metadata to `out_info` without mutating
 /// global animation state (per-asset timing is stored via `game_register_asset`).
 @export("game_decode_aseprite")
-pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: AseInfo) -> i32 {
+pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: blood2d.assets.AseInfo) -> i32 {
     let sprite = blood2d.assets.parse_aseprite(src) catch { _ => return -1 }
     let fc = sprite.frames.len().to_u32()
     if fc == 0 || sprite.width == 0 || sprite.height == 0 {
@@ -485,7 +477,7 @@ pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: AseInfo) -> 
     let loop_mode = if sprite.tags.len() > 0 { sprite.tags[0].direction.to_u32() } else { 0u32 }
     let strip_w = sprite.width.to_u32() * fc
     let h = sprite.height.to_u32()
-    out_info = AseInfo {
+    out_info = blood2d.assets.AseInfo {
         strip_width: strip_w,
         height: h,
         frame_count: fc,
@@ -532,7 +524,7 @@ pub fn shutdown() {
 
 test "game simulation fits slot, resolves named assets, renders HUD, and tracks multi-touch" {
     assert std.mem.size_of<GameState>() <= 256
-    assert std.mem.size_of<blood2d.assets.AssetTable>() <= 1024
+    assert std.mem.size_of<blood2d.assets.AssetTable>() <= 4096
 
     let s = GameState {}
     let assets = blood2d.assets.AssetTable {}

@@ -116,7 +116,11 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterAsset(
     jint height,
     jint frame_count,
     jint frame_duration_ms,
-    jint loop_mode
+    jint loop_mode,
+    jfloat u0,
+    jfloat v0,
+    jfloat u1,
+    jfloat v1
 ) {
     if (path_bytes == nullptr || slot <= 0) {
         return -1;
@@ -137,7 +141,11 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterAsset(
         height < 0 ? 0u : static_cast<uint32_t>(height),
         frame_count <= 0 ? 1u : static_cast<uint32_t>(frame_count),
         frame_duration_ms < 0 ? 0u : static_cast<uint32_t>(frame_duration_ms),
-        loop_mode < 0 ? 0u : static_cast<uint32_t>(loop_mode)
+        loop_mode < 0 ? 0u : static_cast<uint32_t>(loop_mode),
+        static_cast<float>(u0),
+        static_cast<float>(v0),
+        static_cast<float>(u1),
+        static_cast<float>(v1)
     );
     env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
     if (check_trap(env, "game_register_asset")) {
@@ -182,7 +190,7 @@ Java_dev_blood2d_poc_BloodBridge_nativeDecodeAseprite(
         return nullptr;
     }
 
-    game_AseInfo info{};
+    blood2d_assets_AseInfo info{};
     int32_t rc = game_decode_aseprite(
         reinterpret_cast<const uint8_t*>(src),
         static_cast<size_t>(src_len),
