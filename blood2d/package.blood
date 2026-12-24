@@ -1,0 +1,9 @@
+Package {
+    name: "blood2d"
+    ffi: Ffi {
+        symbols: ["blood2d_state_slot"]
+        common: Link {
+            c_sources: ["csrc/game_slot.c"]
+        }
+    }
+}

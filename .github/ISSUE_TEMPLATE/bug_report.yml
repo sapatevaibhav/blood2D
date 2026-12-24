@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a compiler, ABI, renderer, audio, or CLI bug in Blood2D.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear summary of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ./tools/blood2d build examples/moving-hero --renderer vulkan
+        2. ./tools/blood2d run examples/moving-hero
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device & OS
+      placeholder: e.g. OnePlus CPH2793, Android 16 (SDK 36), Adreno 825, arm64-v8a
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer backend
+      options:
+        - vulkan
+        - gles3
+        - auto
+        - N/A (Blood / CLI)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste output from `./tools/blood2d doctor`, `blood check`, or `adb logcat -s Blood2D Blood2DVK Blood2DGL Blood2DAudio Blood2DPerf`.
+      render: shell

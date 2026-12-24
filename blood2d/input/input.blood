@@ -1,0 +1,41 @@
+namespace blood2d.input
+
+/// Normalized touch actions matching Android MotionEvent constants.
+@derive(Copy, Eq)
+pub enum TouchAction {
+    Down
+    Up
+    Move
+    Cancel
+    Unknown
+}
+
+pub fn touch_action_from_raw(code: i32) -> TouchAction {
+    if code == 0 {
+        .Down
+    } else if code == 1 {
+        .Up
+    } else if code == 2 {
+        .Move
+    } else if code == 3 {
+        .Cancel
+    } else {
+        .Unknown
+    }
+}
+
+@repr(C) @derive(Copy)
+pub struct TouchEvent {
+    pub action: i32 = 0
+    pub pointer_id: i32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+test "touch action decoding matches android motion events" {
+    assert touch_action_from_raw(0) is .Down
+    assert touch_action_from_raw(1) is .Up
+    assert touch_action_from_raw(2) is .Move
+    assert touch_action_from_raw(3) is .Cancel
+    assert touch_action_from_raw(99) is .Unknown
+}

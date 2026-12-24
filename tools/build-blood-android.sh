@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GAME_DIR="${1:-$ROOT_DIR/examples/moving-hero}"
+GAME_DIR="$(cd "$GAME_DIR" && pwd)"
+
+BLOOD_BIN="${BLOOD_BIN:-$HOME/.blood/bin/blood}"
+export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+GLSLC="$ANDROID_NDK_HOME/shader-tools/linux-x86_64/glslc"
+
+if [[ ! -f "$GAME_DIR/package.blood" ]]; then
+  echo "ERROR: $GAME_DIR/package.blood not found" >&2
+  exit 1
+fi
+
+# Parse package.blood (`name`) and optional info.json.
+read_config() {
+  python3 - "$GAME_DIR" <<'PY'
+import json, pathlib, re, sys
+
+game_dir = pathlib.Path(sys.argv[1])
+pkg_text = (game_dir / "package.blood").read_text()
+m_pkg = re.search(r'\bname\s*:\s*"([^"]+)"', pkg_text)
+if not m_pkg:
+    sys.exit("ERROR: package.blood missing `name`")
+pkg_name = m_pkg.group(1)
+
+vals = {
+    "PKG_NAME": pkg_name,
+    "APP_NAME": pkg_name,
+    "APP_ID": f"dev.blood2d.{re.sub(r'[^a-z0-9]', '', pkg_name.lower()) or 'app'}",
+    "VERSION_NAME": "0.1.0",
+    "VERSION_CODE": "1",
+    "ORIENTATION": "portrait",
+    "RENDERER": "vulkan",
+    "MIN_SDK": "28",
+}
+
+info_path = game_dir / "info.json"
+if info_path.exists():
+    data = json.loads(info_path.read_text())
+    if not isinstance(data, dict):
+        sys.exit("ERROR: info.json must be a JSON object")
+    mapping = {
+        "app_name": "APP_NAME",
+        "app_id": "APP_ID",
+        "version_name": "VERSION_NAME",
+        "version_code": "VERSION_CODE",
+        "orientation": "ORIENTATION",
+        "renderer": "RENDERER",
+        "min_sdk": "MIN_SDK",
+    }
+    for json_key, env_key in mapping.items():
+        if json_key in data and data[json_key] is not None:
+            vals[env_key] = str(data[json_key])
+
+vals["RENDERER"] = vals["RENDERER"].lower()
+if vals["RENDERER"] not in ("vulkan", "gles3", "auto"):
+    sys.exit(f"ERROR: invalid renderer '{vals['RENDERER']}' in info.json (expected vulkan, gles3, or auto)")
+
+if int(vals["MIN_SDK"]) < 28:
+    sys.exit(f"ERROR: min_sdk={vals['MIN_SDK']} is below Blood android-arm64 floor (28)")
+
+for k, v in vals.items():
+    print(f"{k}={v}")
+PY
+}
+
+CFG_OUT="$(read_config)"
+while IFS='=' read -r k v; do
+  case "$k" in
+    PKG_NAME) PKG_NAME="$v" ;;
+    APP_NAME) APP_NAME="$v" ;;
+    APP_ID) APP_ID="$v" ;;
+    VERSION_NAME) VERSION_NAME="$v" ;;
+    VERSION_CODE) VERSION_CODE="$v" ;;
+    ORIENTATION) ORIENTATION="$v" ;;
+    RENDERER) RENDERER="$v" ;;
+    MIN_SDK) MIN_SDK="$v" ;;
+  esac
+done <<< "$CFG_OUT"
+
+# Allow CLI override via BLOOD2D_RENDERER=vulkan|gles3|auto
+RENDERER="${BLOOD2D_RENDERER:-$RENDERER}"
+case "$RENDERER" in
+  vulkan|gles3|auto) ;;
+  *) echo "ERROR: invalid BLOOD2D_RENDERER='$RENDERER'" >&2; exit 1 ;;
+esac
+
+echo "== Blood2D Build Config =="
+echo "  game:        $GAME_DIR ($PKG_NAME)"
+echo "  app:         $APP_NAME ($APP_ID) v$VERSION_NAME ($VERSION_CODE)"
+echo "  renderer:    $RENDERER"
+echo "  orientation: $ORIENTATION | minSdk: $MIN_SDK"
+
+ANDROID_MAIN="$ROOT_DIR/runtime/android/app/src/main"
+mkdir -p "$ROOT_DIR/build" "$ROOT_DIR/generated" "$ANDROID_MAIN/jniLibs/arm64-v8a"
+
+# Clean and stage this game's assets into the framework host (never committed to Git).
+rm -rf "$ANDROID_MAIN/assets"
+if [[ -d "$GAME_DIR/assets" ]]; then
+  mkdir -p "$ANDROID_MAIN/assets"
+  cp -R "$GAME_DIR/assets/." "$ANDROID_MAIN/assets/"
+fi
+
+# Compile Blood cdylib + generate C header.
+"$BLOOD_BIN" build "$PKG_NAME" \
+  --target android-arm64 \
+  --emit cdylib \
+  --emit-header "$ROOT_DIR/generated/game.h" \
+  -o "$ROOT_DIR/build/libblood_game.so"
+
+cp "$ROOT_DIR/build/libblood_game.so" "$ANDROID_MAIN/jniLibs/arm64-v8a/libblood_game.so"
+
+# Compile Vulkan SPIR-V shader headers only when Vulkan is enabled.
+if [[ "$RENDERER" == "vulkan" || "$RENDERER" == "auto" ]]; then
+  SHADER_DIR="$ANDROID_MAIN/cpp/shaders"
+  "$GLSLC" -fshader-stage=vert "$SHADER_DIR/batch.vert" -o "$ROOT_DIR/build/batch.vert.spv"
+  "$GLSLC" -fshader-stage=frag "$SHADER_DIR/batch.frag" -o "$ROOT_DIR/build/batch.frag.spv"
+  python3 - "$ROOT_DIR/build/batch.vert.spv" "$ROOT_DIR/build/batch.frag.spv" "$ROOT_DIR/generated/vulkan_shaders.h" <<'PY'
+import pathlib, struct, sys
+
+vert = pathlib.Path(sys.argv[1]).read_bytes()
+frag = pathlib.Path(sys.argv[2]).read_bytes()
+
+def emit(name, data):
+    words = struct.unpack(f"<{len(data)//4}I", data)
+    lines = [f"static const uint32_t {name}[] = {{"]
+    for i in range(0, len(words), 8):
+        chunk = ", ".join(f"0x{w:08x}u" for w in words[i:i+8])
+        lines.append(f"    {chunk},")
+    lines.append("};")
+    return "\n".join(lines)
+
+out = "\n".join([
+    "#pragma once",
+    "#include <stdint.h>",
+    "",
+    emit("kBatchVertSpv", vert),
+    "",
+    emit("kBatchFragSpv", frag),
+    "",
+])
+pathlib.Path(sys.argv[3]).write_text(out)
+PY
+fi
+
+# Emit Gradle properties file read by callers (or pass directly on Gradle CLI).
+cat > "$ROOT_DIR/generated/android.properties" <<EOF
+blood2d.appName=$APP_NAME
+blood2d.appId=$APP_ID
+blood2d.versionName=$VERSION_NAME
+blood2d.versionCode=$VERSION_CODE
+blood2d.orientation=$ORIENTATION
+blood2d.minSdk=$MIN_SDK
+blood2d.renderer=$RENDERER
+EOF
+
+echo "OK: staged libblood_game.so, generated/game.h, assets/, and generated/android.properties"

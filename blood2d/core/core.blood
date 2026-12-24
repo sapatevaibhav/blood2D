@@ -1,0 +1,37 @@
+namespace blood2d.core
+
+pub const DEFAULT_MAX_DT: f32 = 0.05
+
+/// Clamps raw frame delta seconds to avoid simulation jumps after stalls or pauses.
+pub fn clamp_dt(raw_dt: f32, max_dt: f32) -> f32 {
+    blood2d.math.clamp_f32(raw_dt, 0.0, max_dt)
+}
+
+/// Fixed-layout C-compatible telemetry snapshot matching the host overlay.
+@repr(C) @derive(Copy)
+pub struct FrameSnapshot {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub size: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub r: f32 = 0.22
+    pub g: f32 = 0.74
+    pub b: f32 = 0.97
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub paused: u32 = 0
+    pub initialized: u32 = 0
+    pub touch_count: u32 = 0
+    pub bounce_count: u32 = 0
+    pub tick_count: u32 = 0
+    pub draw_count: u32 = 0
+    pub scene: u32 = 1
+    /// One-shot SFX event bitmask drained on each `game_snapshot()` call.
+    pub sfx_mask: u32 = 0
+}
+
+test "core clamp_dt bounds stalls and negative deltas" {
+    assert clamp_dt(-0.1, DEFAULT_MAX_DT) == 0.0
+    assert clamp_dt(0.016, DEFAULT_MAX_DT) == 0.016
+    assert clamp_dt(1.5, DEFAULT_MAX_DT) == DEFAULT_MAX_DT
+}

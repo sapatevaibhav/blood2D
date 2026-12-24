@@ -1,0 +1,101 @@
+namespace blood2d.graphics
+
+pub const CMD_QUAD: u32 = 0
+pub const CMD_SPRITE: u32 = 1
+
+/// Fixed-layout GPU draw command transferred in batches across the C ABI (one JNI call/frame).
+/// tex_id == 0 draws a solid colored quad; tex_id > 0 samples texture slot `tex_id` with (u0,v0)-(u1,v1).
+@repr(C) @derive(Copy)
+pub struct DrawCmd {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+    pub u0: f32 = 0.0
+    pub v0: f32 = 0.0
+    pub u1: f32 = 1.0
+    pub v1: f32 = 1.0
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub a: f32 = 1.0
+    pub tex_id: u32 = 0
+    pub kind: u32 = 0
+}
+
+pub fn quad_cmd(rect: blood2d.math.Rect, color: blood2d.math.Color) -> DrawCmd {
+    DrawCmd {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        u0: 0.0,
+        v0: 0.0,
+        u1: 1.0,
+        v1: 1.0,
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a: color.a,
+        tex_id: 0,
+        kind: CMD_QUAD,
+    }
+}
+
+pub fn sprite_cmd(
+    tex_id: u32,
+    rect: blood2d.math.Rect,
+    uv: blood2d.math.Rect,
+    tint: blood2d.math.Color,
+) -> DrawCmd {
+    DrawCmd {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        u0: uv.x,
+        v0: uv.y,
+        u1: uv.x + uv.w,
+        v1: uv.y + uv.h,
+        r: tint.r,
+        g: tint.g,
+        b: tint.b,
+        a: tint.a,
+        tex_id,
+        kind: CMD_SPRITE,
+    }
+}
+
+/// Appends a command into `out` if capacity remains. Returns the updated count.
+pub fn push_cmd(mut out: [DrawCmd], count: u64, cmd: DrawCmd) -> u64 {
+    if count >= out.len() {
+        return count
+    }
+    out[count] = cmd
+    count + 1
+}
+
+/// Computes normalized UV rect for frame `frame_index` in a horizontal sprite strip.
+pub fn strip_frame_uv(frame_index: u32, frame_count: u32) -> blood2d.math.Rect {
+    if frame_count == 0 {
+        return blood2d.math.Rect.new(0.0, 0.0, 1.0, 1.0)
+    }
+    let idx = frame_index % frame_count
+    let inv = 1.0 / frame_count.to_f32()
+    blood2d.math.Rect.new(idx.to_f32() * inv, 0.0, inv, 1.0)
+}
+
+test "draw command batching and strip uv computation" {
+    let cmds: [DrawCmd; 4] = [DrawCmd {}, DrawCmd {}, DrawCmd {}, DrawCmd {}]
+    let n: u64 = 0
+    n = push_cmd(mut cmds, n, quad_cmd(blood2d.math.Rect.new(10.0, 20.0, 30.0, 40.0), blood2d.math.Color.white()))
+    let uv = strip_frame_uv(1, 4)
+    n = push_cmd(mut cmds, n, sprite_cmd(1, blood2d.math.Rect.new(0.0, 0.0, 16.0, 16.0), uv, blood2d.math.Color.white()))
+    assert n == 2
+    assert cmds[0].kind == CMD_QUAD
+    assert cmds[0].tex_id == 0
+    assert cmds[1].kind == CMD_SPRITE
+    assert cmds[1].tex_id == 1
+    assert cmds[1].u0 == 0.25
+    assert cmds[1].u1 == 0.5
+}

@@ -1,0 +1,420 @@
+namespace blood2d.assets
+
+/// Error returned while parsing Aseprite (.ase / .aseprite) binary sprite files.
+@derive(Copy, Eq)
+pub enum AsepriteError {
+    Truncated
+    BadMagic
+    UnsupportedDepth
+    UnsupportedCelType
+    BadZlib
+}
+
+pub struct AseLayer {
+    pub name: str
+    pub visible: bool
+    pub opacity: u8
+    pub kind: u16
+}
+
+pub struct AseTag {
+    pub name: str
+    pub from_frame: u16
+    pub to_frame: u16
+    pub direction: u8
+}
+
+pub struct AseFrame {
+    pub duration_ms: u16
+    /// Straight-alpha RGBA8 pixels laid out row-major (width * height * 4 bytes).
+    pub rgba: Vec<u8>
+}
+
+pub struct AseSprite {
+    pub width: u16
+    pub height: u16
+    pub color_depth: u16
+    pub transparent_index: u8
+    pub palette: Vec<u8>
+    pub layers: Vec<AseLayer>
+    pub tags: Vec<AseTag>
+    pub frames: Vec<AseFrame>
+}
+
+/// Stitches all parsed frames side-by-side horizontally into a single RGBA8 sprite strip
+/// of dimensions `(width * frames.len()) x height`.
+pub fn AseSprite.pack_strip_rgba(s: AseSprite) -> Vec<u8> {
+    let fc = s.frames.len()
+    let fw = s.width.to_u64()
+    let fh = s.height.to_u64()
+    let strip_w = fw * fc
+    let out: Vec<u8> = []
+    let total = strip_w * fh * 4
+    for _ in 0..total { out.push(0u8) }
+    for fi in 0..fc {
+        let frame_rgba = s.frames[fi].rgba
+        for y in 0..fh {
+            let dst_row = (y * strip_w + fi * fw) * 4
+            let src_row = y * fw * 4
+            for x in 0..(fw * 4) {
+                if src_row + x < frame_rgba.len() {
+                    out[dst_row + x] = frame_rgba[src_row + x]
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn u16_le(bytes: [u8], at: u64) -> u16 {
+    bytes[at].to_u16() | (bytes[at + 1].to_u16() << 8)
+}
+
+priv fn i16_le(bytes: [u8], at: u64) -> i16 {
+    u16_le(bytes, at).to_i16()
+}
+
+priv fn u32_le(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32()
+        | (bytes[at + 1].to_u32() << 8)
+        | (bytes[at + 2].to_u32() << 16)
+        | (bytes[at + 3].to_u32() << 24)
+}
+
+priv fn read_ase_string(bytes: [u8], at: u64) -> (str, u64) fails { AsepriteError } {
+    if at + 2 > bytes.len() { fail .Truncated }
+    let n = u16_le(bytes, at).to_u64()
+    let start = at + 2
+    if start + n > bytes.len() { fail .Truncated }
+    let s = std.text.from_utf8_lossy(bytes[start..start + n])
+    (s, start + n)
+}
+
+priv fn composite_pixel(
+    mut dst: Vec<u8>,
+    idx: u64,
+    sr: u8,
+    sg: u8,
+    sb: u8,
+    sa: u8,
+    layer_opacity: u8,
+) {
+    let eff_a = (sa.to_u32() * layer_opacity.to_u32()) / 255
+    if eff_a == 0 { return }
+    let da = dst[idx + 3].to_u32()
+    if eff_a == 255 || da == 0 {
+        dst[idx] = sr
+        dst[idx + 1] = sg
+        dst[idx + 2] = sb
+        dst[idx + 3] = eff_a.to_u8()
+        return
+    }
+    let inv = 255 - eff_a
+    let out_a = eff_a + (da * inv) / 255
+    if out_a == 0 { return }
+    dst[idx] = ((sr.to_u32() * eff_a + dst[idx].to_u32() * da * inv / 255) / out_a).to_u8()
+    dst[idx + 1] = ((sg.to_u32() * eff_a + dst[idx + 1].to_u32() * da * inv / 255) / out_a).to_u8()
+    dst[idx + 2] = ((sb.to_u32() * eff_a + dst[idx + 2].to_u32() * da * inv / 255) / out_a).to_u8()
+    dst[idx + 3] = out_a.to_u8()
+}
+
+priv fn blit_cel(
+    mut frame_rgba: Vec<u8>,
+    canvas_w: u16,
+    canvas_h: u16,
+    cel_x: i16,
+    cel_y: i16,
+    cel_w: u16,
+    cel_h: u16,
+    pixels: [u8],
+    color_depth: u16,
+    transparent_index: u8,
+    palette: [u8],
+    opacity: u8,
+) {
+    let bpp: u64 = (color_depth / 8).to_u64()
+    if bpp == 0 { return }
+    let cw = canvas_w.to_i64()
+    let ch = canvas_h.to_i64()
+    for py in 0..cel_h.to_u64() {
+        let dy = cel_y.to_i64() + py.to_i64()
+        if dy < 0 || dy >= ch { continue }
+        for px in 0..cel_w.to_u64() {
+            let dx = cel_x.to_i64() + px.to_i64()
+            if dx < 0 || dx >= cw { continue }
+            let src = (py * cel_w.to_u64() + px) * bpp
+            if src + bpp > pixels.len() { return }
+            let dst = (dy.to_u64() * canvas_w.to_u64() + dx.to_u64()) * 4
+            if color_depth == 32 {
+                composite_pixel(mut frame_rgba, dst, pixels[src], pixels[src + 1], pixels[src + 2], pixels[src + 3], opacity)
+            } else if color_depth == 16 {
+                let gray = pixels[src]
+                let alpha = pixels[src + 1]
+                composite_pixel(mut frame_rgba, dst, gray, gray, gray, alpha, opacity)
+            } else if color_depth == 8 {
+                let pal_i = pixels[src]
+                if pal_i == transparent_index { continue }
+                let pi = pal_i.to_u64() * 4
+                if pi + 3 < palette.len() {
+                    composite_pixel(
+                        mut frame_rgba,
+                        dst,
+                        palette[pi],
+                        palette[pi + 1],
+                        palette[pi + 2],
+                        palette[pi + 3],
+                        opacity,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Parses an Aseprite (.ase / .aseprite) binary file into frames, layers, tags, and RGBA8 buffers.
+pub fn parse_aseprite(bytes: [u8]) -> AseSprite fails { AsepriteError } {
+    if bytes.len() < 128 { fail .Truncated }
+    if u16_le(bytes, 4) != 0xA5E0u16 { fail .BadMagic }
+
+    let frame_count = u16_le(bytes, 6)
+    let width = u16_le(bytes, 8)
+    let height = u16_le(bytes, 10)
+    let color_depth = u16_le(bytes, 12)
+    if color_depth != 32 && color_depth != 16 && color_depth != 8 {
+        fail .UnsupportedDepth
+    }
+    let transparent_index = bytes[28]
+
+    let palette: Vec<u8> = []
+    for _ in 0..1024u64 { palette.push(0u8) }
+
+    let layers: Vec<AseLayer> = []
+    let tags: Vec<AseTag> = []
+    let frames: Vec<AseFrame> = []
+
+    let pos: u64 = 128
+    for _ in 0..frame_count.to_u64() {
+        if pos + 16 > bytes.len() { fail .Truncated }
+        let frame_size = u32_le(bytes, pos).to_u64()
+        if frame_size < 16 || pos + frame_size > bytes.len() { fail .Truncated }
+        if u16_le(bytes, pos + 4) != 0xF1FAu16 { fail .BadMagic }
+
+        let old_chunks = u16_le(bytes, pos + 6).to_u64()
+        let duration_ms = u16_le(bytes, pos + 8)
+        let new_chunks = u32_le(bytes, pos + 12).to_u64()
+        let chunk_count = if new_chunks == 0 { old_chunks } else { new_chunks }
+
+        let rgba: Vec<u8> = []
+        let total_bytes = width.to_u64() * height.to_u64() * 4
+        for _ in 0..total_bytes { rgba.push(0u8) }
+
+        let chunk_pos = pos + 16
+        let frame_end = pos + frame_size
+        for _ in 0..chunk_count {
+            if chunk_pos + 6 > frame_end { fail .Truncated }
+            let chunk_size = u32_le(bytes, chunk_pos).to_u64()
+            if chunk_size < 6 || chunk_pos + chunk_size > frame_end { fail .Truncated }
+            let chunk_type = u16_le(bytes, chunk_pos + 4)
+            let data = chunk_pos + 6
+            let data_end = chunk_pos + chunk_size
+
+            if chunk_type == 0x2004u16 {
+                // Layer chunk
+                if data + 16 > data_end { fail .Truncated }
+                let flags = u16_le(bytes, data)
+                let kind = u16_le(bytes, data + 2)
+                let opacity = bytes[data + 12]
+                let (name, _) = read_ase_string(bytes, data + 16)?
+                layers.push(AseLayer {
+                    name,
+                    visible: (flags & 1u16) != 0,
+                    opacity,
+                    kind,
+                })
+            } else if chunk_type == 0x2019u16 {
+                // Palette chunk
+                if data + 20 > data_end { fail .Truncated }
+                let first = u32_le(bytes, data + 4).to_u64()
+                let last = u32_le(bytes, data + 8).to_u64()
+                let p = data + 20
+                for entry_idx in first..=last {
+                    if p + 6 > data_end { fail .Truncated }
+                    let entry_flags = u16_le(bytes, p)
+                    let r = bytes[p + 2]
+                    let g = bytes[p + 3]
+                    let b = bytes[p + 4]
+                    let a = bytes[p + 5]
+                    p += 6
+                    if (entry_flags & 1u16) != 0 {
+                        let (_, next_p) = read_ase_string(bytes, p)?
+                        p = next_p
+                    }
+                    let pi = entry_idx * 4
+                    if pi + 3 < palette.len() {
+                        palette[pi] = r
+                        palette[pi + 1] = g
+                        palette[pi + 2] = b
+                        palette[pi + 3] = a
+                    }
+                }
+            } else if chunk_type == 0x2018u16 {
+                // Tags chunk
+                if data + 10 > data_end { fail .Truncated }
+                let tag_count = u16_le(bytes, data).to_u64()
+                let p = data + 10
+                for _ in 0..tag_count {
+                    if p + 17 > data_end { fail .Truncated }
+                    let from_frame = u16_le(bytes, p)
+                    let to_frame = u16_le(bytes, p + 2)
+                    let direction = bytes[p + 4]
+                    let (name, next_p) = read_ase_string(bytes, p + 17)?
+                    p = next_p
+                    tags.push(AseTag { name, from_frame, to_frame, direction })
+                }
+            } else if chunk_type == 0x2005u16 {
+                // Cel chunk
+                if data + 16 > data_end { fail .Truncated }
+                let layer_idx = u16_le(bytes, data).to_u64()
+                let cel_x = i16_le(bytes, data + 2)
+                let cel_y = i16_le(bytes, data + 4)
+                let cel_opacity = bytes[data + 6]
+                let cel_type = u16_le(bytes, data + 7)
+
+                let layer_visible = if layer_idx < layers.len() {
+                    layers[layer_idx].visible && layers[layer_idx].kind == 0
+                } else {
+                    true
+                }
+                let layer_opacity = if layer_idx < layers.len() {
+                    layers[layer_idx].opacity
+                } else {
+                    255u8
+                }
+                let eff_opacity = ((cel_opacity.to_u32() * layer_opacity.to_u32()) / 255).to_u8()
+
+                if layer_visible && (cel_type == 0u16 || cel_type == 2u16) {
+                    if data + 20 > data_end { fail .Truncated }
+                    let cel_w = u16_le(bytes, data + 16)
+                    let cel_h = u16_le(bytes, data + 18)
+                    let payload = bytes[data + 20..data_end]
+                    if cel_type == 0u16 {
+                        blit_cel(
+                            mut rgba, width, height, cel_x, cel_y, cel_w, cel_h,
+                            payload, color_depth, transparent_index, palette, eff_opacity,
+                        )
+                    } else {
+                        let inflated = std.compress.deflate.inflate_zlib(
+                            payload,
+                            std.compress.deflate.Options.default(),
+                        ) catch { _ => fail .BadZlib }
+                        blit_cel(
+                            mut rgba, width, height, cel_x, cel_y, cel_w, cel_h,
+                            inflated, color_depth, transparent_index, palette, eff_opacity,
+                        )
+                    }
+                }
+            }
+            chunk_pos += chunk_size
+        }
+
+        frames.push(AseFrame { duration_ms, rgba })
+        pos += frame_size
+    }
+
+    AseSprite {
+        width,
+        height,
+        color_depth,
+        transparent_index,
+        palette,
+        layers,
+        tags,
+        frames,
+    }
+}
+
+priv fn push_ase_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_u16_le(s.len().to_u16())
+    b.push_str(s)
+}
+
+test "parse_aseprite decodes layer, tag, and zlib-compressed RGBA cel" {
+    // Build a valid 2x2 RGBA Aseprite file with 1 layer, 1 tag, and 1 zlib-compressed cel.
+    let layer_data = std.bytes.Bytes.new()
+    layer_data.push_u16_le(1u16)   // flags: visible
+    layer_data.push_u16_le(0u16)   // type: normal image layer
+    layer_data.push_u16_le(0u16)   // child level
+    layer_data.push_u16_le(0u16)   // default width
+    layer_data.push_u16_le(0u16)   // default height
+    layer_data.push_u16_le(0u16)   // blend mode normal
+    layer_data.push_byte(255u8)    // opacity
+    layer_data.push_bytes([0u8, 0, 0])
+    push_ase_str(mut layer_data, "hero")
+
+    let tag_data = std.bytes.Bytes.new()
+    tag_data.push_u16_le(1u16)     // tag count
+    tag_data.push_bytes([0u8, 0, 0, 0, 0, 0, 0, 0])
+    tag_data.push_u16_le(0u16)     // from frame
+    tag_data.push_u16_le(0u16)     // to frame
+    tag_data.push_byte(0u8)        // forward
+    tag_data.push_bytes([0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    push_ase_str(mut tag_data, "idle")
+
+    let raw_pixels = [
+        255u8, 0, 0, 255,   0, 255, 0, 255,
+        0, 0, 255, 255,     255, 255, 255, 128,
+    ]
+    let z = std.compress.deflate.deflate_zlib(raw_pixels)
+    let cel_data = std.bytes.Bytes.new()
+    cel_data.push_u16_le(0u16)     // layer index
+    cel_data.push_u16_le(0u16)     // x
+    cel_data.push_u16_le(0u16)     // y
+    cel_data.push_byte(255u8)      // opacity
+    cel_data.push_u16_le(2u16)     // type: compressed image
+    cel_data.push_bytes([0u8, 0, 0, 0, 0, 0, 0])
+    cel_data.push_u16_le(2u16)     // cel w
+    cel_data.push_u16_le(2u16)     // cel h
+    cel_data.push_bytes(z)
+
+    let frame = std.bytes.Bytes.new()
+    let frame_size = (16 + (6 + layer_data.len()) + (6 + tag_data.len()) + (6 + cel_data.len())).to_u32()
+    frame.push_u32_le(frame_size)
+    frame.push_u16_le(0xF1FAu16)
+    frame.push_u16_le(3u16)
+    frame.push_u16_le(120u16)      // duration_ms
+    frame.push_bytes([0u8, 0])
+    frame.push_u32_le(3u32)
+
+    frame.push_u32_le((6 + layer_data.len()).to_u32())
+    frame.push_u16_le(0x2004u16)
+    frame.push_bytes(layer_data)
+
+    frame.push_u32_le((6 + tag_data.len()).to_u32())
+    frame.push_u16_le(0x2018u16)
+    frame.push_bytes(tag_data)
+
+    frame.push_u32_le((6 + cel_data.len()).to_u32())
+    frame.push_u16_le(0x2005u16)
+    frame.push_bytes(cel_data)
+
+    let file = std.bytes.Bytes.new()
+    file.push_u32_le((128 + frame.len()).to_u32())
+    file.push_u16_le(0xA5E0u16)
+    file.push_u16_le(1u16)         // frames
+    file.push_u16_le(2u16)         // width
+    file.push_u16_le(2u16)         // height
+    file.push_u16_le(32u16)        // RGBA depth
+    for _ in 0..114u64 { file.push_byte(0u8) }
+    file.push_bytes(frame)
+
+    let sprite = parse_aseprite(file)?
+    assert sprite.width == 2 && sprite.height == 2
+    assert sprite.layers.len() == 1 && sprite.layers[0].name == "hero"
+    assert sprite.tags.len() == 1 && sprite.tags[0].name == "idle"
+    assert sprite.frames.len() == 1 && sprite.frames[0].duration_ms == 120
+    assert sprite.frames[0].rgba[0] == 255 && sprite.frames[0].rgba[3] == 255
+    assert sprite.frames[0].rgba[5] == 255 && sprite.frames[0].rgba[10] == 255
+    assert sprite.frames[0].rgba[15] == 128
+    let strip = sprite.pack_strip_rgba()
+    assert strip.len() == 16 && strip[0] == 255 && strip[15] == 128
+}

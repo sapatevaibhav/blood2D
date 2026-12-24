@@ -1,0 +1,319 @@
+#include <jni.h>
+#include <android/log.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "game.h"
+
+namespace {
+
+constexpr const char* kTag = "Blood2D";
+constexpr size_t kMaxDrawCmds = 2048;
+constexpr int32_t kFloatsPerCmd = 12; // x, y, w, h, u0, v0, u1, v1, r, g, b, a
+constexpr int32_t kIntsPerCmd = 2;    // tex_id, kind
+
+// Serialized on the single render thread to avoid per-frame heap/stack overhead.
+blood2d_graphics_DrawCmd g_cmds[kMaxDrawCmds];
+jfloat g_float_buf[kMaxDrawCmds * kFloatsPerCmd];
+jint g_int_buf[kMaxDrawCmds * kIntsPerCmd];
+
+bool check_trap(JNIEnv* env, const char* op) {
+    const int32_t code = blood_last_trap_code();
+    if (code == 0) {
+        return false;
+    }
+    const char* raw_msg = blood_last_trap_msg();
+    char buf[256];
+    snprintf(
+        buf,
+        sizeof(buf),
+        "Blood trap in %s (code=%d): %s",
+        op,
+        code,
+        (raw_msg != nullptr && raw_msg[0] != '\0') ? raw_msg : "<no message>"
+    );
+    __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", buf);
+    jclass ex_cls = env->FindClass("java/lang/RuntimeException");
+    if (ex_cls != nullptr) {
+        env->ThrowNew(ex_cls, buf);
+    }
+    return true;
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeThreadEnter(JNIEnv* /* env */, jclass /* clazz */) {
+    return static_cast<jint>(blood_thread_enter());
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeThreadLeave(JNIEnv* /* env */, jclass /* clazz */) {
+    blood_thread_leave();
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeAbiVersion(JNIEnv* env, jclass /* clazz */) {
+    const uint32_t ver = game_abi_version();
+    if (check_trap(env, "game_abi_version")) {
+        return 0;
+    }
+    return static_cast<jint>(ver);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeInit(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jint width,
+    jint height
+) {
+    const int32_t rc = game_init(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    if (check_trap(env, "game_init")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeUpdate(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jfloat delta_seconds
+) {
+    game_update(static_cast<float>(delta_seconds));
+    check_trap(env, "game_update");
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeTouch(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jint action,
+    jint pointer_id,
+    jfloat x,
+    jfloat y
+) {
+    game_touch(
+        static_cast<int32_t>(action),
+        static_cast<int32_t>(pointer_id),
+        static_cast<float>(x),
+        static_cast<float>(y)
+    );
+    check_trap(env, "game_touch");
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeSetStressCount(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jint count
+) {
+    game_set_stress_count(count < 0 ? 0u : static_cast<uint32_t>(count));
+    check_trap(env, "game_set_stress_count");
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeDecodeAseprite(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jbyteArray ase_bytes,
+    jintArray out_meta
+) {
+    if (ase_bytes == nullptr || out_meta == nullptr || env->GetArrayLength(out_meta) < 5) {
+        return nullptr;
+    }
+    const jsize src_len = env->GetArrayLength(ase_bytes);
+    if (src_len <= 0) {
+        return nullptr;
+    }
+    jbyte* src = env->GetByteArrayElements(ase_bytes, nullptr);
+    if (src == nullptr) {
+        return nullptr;
+    }
+
+    size_t cap = 64u * 1024u;
+    uint8_t* rgba = static_cast<uint8_t*>(malloc(cap));
+    if (rgba == nullptr) {
+        env->ReleaseByteArrayElements(ase_bytes, src, JNI_ABORT);
+        return nullptr;
+    }
+
+    game_AseInfo info{};
+    int32_t rc = game_decode_aseprite(
+        reinterpret_cast<const uint8_t*>(src),
+        static_cast<size_t>(src_len),
+        rgba,
+        cap,
+        &info
+    );
+    if (check_trap(env, "game_decode_aseprite")) {
+        free(rgba);
+        env->ReleaseByteArrayElements(ase_bytes, src, JNI_ABORT);
+        return nullptr;
+    }
+    if (rc > 0) {
+        cap = static_cast<size_t>(rc);
+        uint8_t* bigger = static_cast<uint8_t*>(realloc(rgba, cap));
+        if (bigger == nullptr) {
+            free(rgba);
+            env->ReleaseByteArrayElements(ase_bytes, src, JNI_ABORT);
+            return nullptr;
+        }
+        rgba = bigger;
+        rc = game_decode_aseprite(
+            reinterpret_cast<const uint8_t*>(src),
+            static_cast<size_t>(src_len),
+            rgba,
+            cap,
+            &info
+        );
+        if (check_trap(env, "game_decode_aseprite(retry)")) {
+            free(rgba);
+            env->ReleaseByteArrayElements(ase_bytes, src, JNI_ABORT);
+            return nullptr;
+        }
+    }
+    env->ReleaseByteArrayElements(ase_bytes, src, JNI_ABORT);
+
+    if (rc != 0) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "game_decode_aseprite failed rc=%d", rc);
+        free(rgba);
+        return nullptr;
+    }
+
+    const size_t total = static_cast<size_t>(info.strip_width) * info.height * 4u;
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(total));
+    if (out != nullptr && total > 0) {
+        env->SetByteArrayRegion(out, 0, static_cast<jsize>(total), reinterpret_cast<const jbyte*>(rgba));
+    }
+    free(rgba);
+
+    const jint meta[5] = {
+        static_cast<jint>(info.strip_width),
+        static_cast<jint>(info.height),
+        static_cast<jint>(info.frame_count),
+        static_cast<jint>(info.frame_duration_ms),
+        static_cast<jint>(info.loop_mode),
+    };
+    env->SetIntArrayRegion(out_meta, 0, 5, meta);
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeSnapshot(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jfloatArray out_floats,
+    jintArray out_ints
+) {
+    if (out_floats == nullptr || out_ints == nullptr) {
+        return;
+    }
+    blood2d_core_FrameSnapshot snap{};
+    game_snapshot(&snap);
+    if (check_trap(env, "game_snapshot")) {
+        return;
+    }
+
+    const jfloat floats[9] = {
+        snap.x,
+        snap.y,
+        snap.size,
+        snap.vx,
+        snap.r,
+        snap.g,
+        snap.b,
+        snap.width,
+        snap.height,
+    };
+    const jint ints[8] = {
+        static_cast<jint>(snap.paused),
+        static_cast<jint>(snap.initialized),
+        static_cast<jint>(snap.touch_count),
+        static_cast<jint>(snap.bounce_count),
+        static_cast<jint>(snap.tick_count),
+        static_cast<jint>(snap.draw_count),
+        static_cast<jint>(snap.scene),
+        static_cast<jint>(snap.sfx_mask),
+    };
+    env->SetFloatArrayRegion(out_floats, 0, 9, floats);
+    env->SetIntArrayRegion(out_ints, 0, 8, ints);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeRenderCommands(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jfloatArray out_floats,
+    jintArray out_ints
+) {
+    if (out_floats == nullptr || out_ints == nullptr) {
+        return 0;
+    }
+    const jsize max_by_floats = env->GetArrayLength(out_floats) / kFloatsPerCmd;
+    const jsize max_by_ints = env->GetArrayLength(out_ints) / kIntsPerCmd;
+    size_t cap = static_cast<size_t>(max_by_floats < max_by_ints ? max_by_floats : max_by_ints);
+    if (cap > kMaxDrawCmds) {
+        cap = kMaxDrawCmds;
+    }
+    if (cap == 0) {
+        return 0;
+    }
+
+    const uint32_t count = game_render_commands(g_cmds, cap);
+    if (check_trap(env, "game_render_commands")) {
+        return 0;
+    }
+    const size_t n = (static_cast<size_t>(count) <= cap) ? static_cast<size_t>(count) : cap;
+    if (n == 0) {
+        return 0;
+    }
+
+    for (size_t i = 0; i < n; ++i) {
+        const size_t f = i * static_cast<size_t>(kFloatsPerCmd);
+        g_float_buf[f + 0] = g_cmds[i].x;
+        g_float_buf[f + 1] = g_cmds[i].y;
+        g_float_buf[f + 2] = g_cmds[i].w;
+        g_float_buf[f + 3] = g_cmds[i].h;
+        g_float_buf[f + 4] = g_cmds[i].u0;
+        g_float_buf[f + 5] = g_cmds[i].v0;
+        g_float_buf[f + 6] = g_cmds[i].u1;
+        g_float_buf[f + 7] = g_cmds[i].v1;
+        g_float_buf[f + 8] = g_cmds[i].r;
+        g_float_buf[f + 9] = g_cmds[i].g;
+        g_float_buf[f + 10] = g_cmds[i].b;
+        g_float_buf[f + 11] = g_cmds[i].a;
+
+        const size_t k = i * static_cast<size_t>(kIntsPerCmd);
+        g_int_buf[k + 0] = static_cast<jint>(g_cmds[i].tex_id);
+        g_int_buf[k + 1] = static_cast<jint>(g_cmds[i].kind);
+    }
+
+    env->SetFloatArrayRegion(out_floats, 0, static_cast<jsize>(n * kFloatsPerCmd), g_float_buf);
+    env->SetIntArrayRegion(out_ints, 0, static_cast<jsize>(n * kIntsPerCmd), g_int_buf);
+    return static_cast<jint>(n);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativePause(JNIEnv* env, jclass /* clazz */) {
+    game_pause();
+    check_trap(env, "game_pause");
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeResume(JNIEnv* env, jclass /* clazz */) {
+    game_resume();
+    check_trap(env, "game_resume");
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeShutdown(JNIEnv* env, jclass /* clazz */) {
+    game_shutdown();
+    check_trap(env, "game_shutdown");
+}
+
+} // extern "C"

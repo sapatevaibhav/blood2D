@@ -1,0 +1,80 @@
+namespace blood2d.animation
+
+/// Playback mode matching Aseprite tag loop directions (0=forward, 1=reverse, 2=ping-pong).
+@derive(Copy, Eq)
+pub enum LoopMode {
+    Forward
+    Reverse
+    PingPong
+}
+
+pub fn loop_mode_from_ase(direction: u8) -> LoopMode {
+    if direction == 1 {
+        .Reverse
+    } else if direction == 2 {
+        .PingPong
+    } else {
+        .Forward
+    }
+}
+
+/// Pure, zero-allocation clip playback definition over a frame range [from_frame..=to_frame].
+@repr(C) @derive(Copy)
+pub struct Clip {
+    pub from_frame: u32 = 0
+    pub to_frame: u32 = 0
+    pub frame_duration_s: f32 = 0.12
+    pub mode: u32 = 0
+}
+
+pub fn Clip.new(from_frame: u32, to_frame: u32, duration_ms: u16, mode: LoopMode) -> Clip {
+    let dur = if duration_ms == 0 { 0.12 } else { duration_ms.to_f32() / 1000.0 }
+    let m = match mode {
+        .Forward => 0u32,
+        .Reverse => 1u32,
+        .PingPong => 2u32,
+    }
+    Clip { from_frame, to_frame, frame_duration_s: dur, mode: m }
+}
+
+/// Samples the active frame index at elapsed time `time_s`.
+pub fn Clip.sample(c: Clip, time_s: f32) -> u32 {
+    if c.to_frame <= c.from_frame || c.frame_duration_s <= 0.0 {
+        return c.from_frame
+    }
+    let count = (c.to_frame - c.from_frame) + 1
+    let t = if time_s < 0.0 { 0.0 } else { time_s }
+    let step = (t / c.frame_duration_s).to_u32()
+    if c.mode == 1 {
+        let off = step % count
+        c.to_frame - off
+    } else if c.mode == 2 {
+        if count <= 1 { return c.from_frame }
+        let period = (count - 1) * 2
+        let p = step % period
+        if p < count { c.from_frame + p } else { c.from_frame + (period - p) }
+    } else {
+        c.from_frame + (step % count)
+    }
+}
+
+test "clip sampling covers forward, reverse, and ping-pong playback" {
+    let fwd = Clip.new(0, 2, 100, .Forward)
+    assert fwd.sample(0.0) == 0
+    assert fwd.sample(0.11) == 1
+    assert fwd.sample(0.21) == 2
+    assert fwd.sample(0.31) == 0
+
+    let rev = Clip.new(0, 2, 100, .Reverse)
+    assert rev.sample(0.0) == 2
+    assert rev.sample(0.11) == 1
+    assert rev.sample(0.21) == 0
+    assert rev.sample(0.31) == 2
+
+    let pp = Clip.new(0, 2, 100, .PingPong)
+    assert pp.sample(0.0) == 0
+    assert pp.sample(0.11) == 1
+    assert pp.sample(0.21) == 2
+    assert pp.sample(0.31) == 1
+    assert pp.sample(0.41) == 0
+}

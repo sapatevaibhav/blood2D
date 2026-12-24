@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 110" width="460" height="110" role="img" aria-label="Blood2D">
+  <defs>
+    <mask id="drop-cut-light">
+      <rect width="80" height="80" fill="#fff"/>
+      <rect x="46" y="21" width="9" height="9" fill="#000"/>
+      <rect x="51" y="26" width="9" height="9" fill="#000"/>
+      <rect x="35.5" y="39" width="9" height="22" rx="1.5" fill="#000"/>
+      <rect x="29" y="45.5" width="22" height="9" rx="1.5" fill="#000"/>
+    </mask>
+  </defs>
+  <g transform="translate(14, 15)">
+    <rect x="0" y="0" width="80" height="80" rx="18" fill="#0F1115"/>
+    <path d="M40 12 C40 12 19 37 19 51 A21 21 0 0 0 61 51 C61 37 40 12 40 12 Z" fill="#C4122F" mask="url(#drop-cut-light)"/>
+    <path d="M36 20 C30 28 25 37 24 47" fill="none" stroke="#FB7185" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="40" cy="50" r="2.8" fill="#C4122F"/>
+  </g>
+  <text x="114" y="68" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="54" font-weight="800" letter-spacing="-1.5" fill="#141115">Blood<tspan fill="#C4122F">2D</tspan></text>
+  <text x="116" y="90" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="600" letter-spacing="1.6" fill="#64748B">WORK IN PROGRESS · ANDROID ARM64</text>
+</svg>

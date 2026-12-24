@@ -1,0 +1,101 @@
+package dev.blood2d.poc
+
+/**
+ * Reusable zero-allocation telemetry snapshot matching Blood's `blood2d_core_FrameSnapshot`.
+ */
+class FrameState {
+    val floats = FloatArray(9)
+    val ints = IntArray(8)
+
+    val x: Float get() = floats[0]
+    val y: Float get() = floats[1]
+    val size: Float get() = floats[2]
+    val vx: Float get() = floats[3]
+    val r: Float get() = floats[4]
+    val g: Float get() = floats[5]
+    val b: Float get() = floats[6]
+    val width: Float get() = floats[7]
+    val height: Float get() = floats[8]
+
+    val paused: Boolean get() = ints[0] != 0
+    val initialized: Boolean get() = ints[1] != 0
+    val touchCount: Int get() = ints[2]
+    val bounceCount: Int get() = ints[3]
+    val tickCount: Int get() = ints[4]
+    val drawCount: Int get() = ints[5]
+    val scene: Int get() = ints[6]
+    val sfxMask: Int get() = ints[7]
+}
+
+/**
+ * Decoded Aseprite sprite sheet returned directly by Blood.
+ */
+data class DecodedAseprite(
+    val stripWidth: Int,
+    val height: Int,
+    val frameCount: Int,
+    val frameDurationMs: Int,
+    val loopMode: Int,
+    val rgba: ByteArray,
+)
+
+/**
+ * Pre-allocated batch of Blood `blood2d_graphics_DrawCmd` entries fetched in one JNI call.
+ */
+class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
+    val floats = FloatArray(maxCommands * FLOATS_PER_CMD)
+    val ints = IntArray(maxCommands * INTS_PER_CMD)
+    var count: Int = 0
+
+    companion object {
+        const val MAX_COMMANDS: Int = 2048
+        const val FLOATS_PER_CMD: Int = 12
+        const val INTS_PER_CMD: Int = 2
+    }
+}
+
+object BloodBridge {
+    const val EXPECTED_ABI_VERSION: Int = 5
+
+    init {
+        System.loadLibrary("blood_game")
+        System.loadLibrary("blood2d_jni")
+    }
+
+    @JvmStatic external fun nativeThreadEnter(): Int
+    @JvmStatic external fun nativeThreadLeave()
+    @JvmStatic external fun nativeAbiVersion(): Int
+    @JvmStatic external fun nativeInit(width: Int, height: Int): Int
+    @JvmStatic external fun nativeUpdate(deltaSeconds: Float)
+    @JvmStatic external fun nativeTouch(action: Int, pointerId: Int, x: Float, y: Float)
+    @JvmStatic external fun nativeSetStressCount(count: Int)
+    @JvmStatic external fun nativeDecodeAseprite(aseBytes: ByteArray, outMeta: IntArray): ByteArray?
+    @JvmStatic external fun nativeSnapshot(outFloats: FloatArray, outInts: IntArray)
+    @JvmStatic external fun nativeRenderCommands(outFloats: FloatArray, outInts: IntArray): Int
+    @JvmStatic external fun nativePause()
+    @JvmStatic external fun nativeResume()
+    @JvmStatic external fun nativeShutdown()
+
+    fun decodeAseprite(aseBytes: ByteArray): DecodedAseprite? {
+        val meta = IntArray(5)
+        val rgba = nativeDecodeAseprite(aseBytes, meta) ?: return null
+        return DecodedAseprite(
+            stripWidth = meta[0],
+            height = meta[1],
+            frameCount = meta[2],
+            frameDurationMs = meta[3],
+            loopMode = meta[4],
+            rgba = rgba,
+        )
+    }
+
+    fun readSnapshot(out: FrameState) {
+        nativeSnapshot(out.floats, out.ints)
+    }
+
+    fun readDrawBatch(out: DrawBatch): Int {
+        val n = nativeRenderCommands(out.floats, out.ints)
+        out.count = n
+        return n
+    }
+}

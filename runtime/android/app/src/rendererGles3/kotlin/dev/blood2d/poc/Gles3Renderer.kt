@@ -1,0 +1,335 @@
+package dev.blood2d.poc
+
+import android.graphics.Bitmap
+import android.opengl.GLES30
+import android.opengl.GLUtils
+import android.util.Log
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+
+/**
+ * Batched OpenGL ES 3.0 sprite and quad renderer.
+ *
+ * Uses a 1x1 white fallback texture for solid quads (slot 0), alpha blending,
+ * nearest-neighbor sampling for crisp pixel art, and one draw call per contiguous
+ * texture run inside Blood's [DrawBatch].
+ */
+class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend {
+    override val backendName: String = "GLES 3.0"
+    override var lastDrawCalls: Int = 0
+        private set
+
+    private var program: Int = 0
+    private var vao: Int = 0
+    private var vbo: Int = 0
+    private var locScreen: Int = -1
+    private var locTex: Int = -1
+    private var whiteTex: Int = 0
+    private val textures = HashMap<Int, Int>()
+
+    private val vertexData = FloatArray(maxCommands * VERTS_PER_QUAD * FLOATS_PER_VERT)
+    private val vertexBuffer: FloatBuffer = ByteBuffer
+        .allocateDirect(vertexData.size * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+
+    override fun onSurfaceCreated() {
+        val vert = compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
+        val frag = compileShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+        program = linkProgram(vert, frag)
+        GLES30.glDeleteShader(vert)
+        GLES30.glDeleteShader(frag)
+
+        locScreen = GLES30.glGetUniformLocation(program, "uScreen")
+        locTex = GLES30.glGetUniformLocation(program, "uTex")
+
+        val vaos = IntArray(1)
+        val vbos = IntArray(1)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        GLES30.glGenBuffers(1, vbos, 0)
+        vao = vaos[0]
+        vbo = vbos[0]
+
+        val stride = FLOATS_PER_VERT * 4
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(
+            GLES30.GL_ARRAY_BUFFER,
+            vertexData.size * 4,
+            null,
+            GLES30.GL_DYNAMIC_DRAW,
+        )
+        // aPos (vec2)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, stride, 0)
+        // aUv (vec2)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, stride, 2 * 4)
+        // aColor (vec4)
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 4 * 4)
+        GLES30.glBindVertexArray(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+
+        whiteTex = createWhiteTexture()
+        textures.clear()
+        textures[0] = whiteTex
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glClearColor(0.059f, 0.067f, 0.082f, 1.0f) // #0F1115
+
+        Log.i(
+            TAG,
+            "Surface created: vendor=${GLES30.glGetString(GLES30.GL_VENDOR)} " +
+                "renderer=${GLES30.glGetString(GLES30.GL_RENDERER)} " +
+                "version=${GLES30.glGetString(GLES30.GL_VERSION)}"
+        )
+    }
+
+    override fun onSurfaceChanged(width: Int, height: Int) {
+        GLES30.glViewport(0, 0, width, height)
+    }
+
+    override fun uploadTexture(slot: Int, bitmap: Bitmap) {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        textures[slot] = texId
+        Log.i(TAG, "Uploaded texture slot=$slot size=${bitmap.width}x${bitmap.height} glId=$texId")
+    }
+
+    override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray) {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        val buf = ByteBuffer.allocateDirect(rgba.size).order(ByteOrder.nativeOrder()).apply {
+            put(rgba)
+            position(0)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA,
+            width,
+            height,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            buf,
+        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        textures[slot] = texId
+        Log.i(TAG, "Uploaded RGBA texture slot=$slot size=${width}x${height} glId=$texId")
+    }
+
+    override fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch) {
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        val count = batch.count
+        if (count <= 0 || screenWidth <= 0 || screenHeight <= 0) {
+            lastDrawCalls = 0
+            return
+        }
+
+        // Pack all draw commands into the dynamic vertex buffer once.
+        val f = batch.floats
+        var out = 0
+        for (i in 0 until count) {
+            val base = i * DrawBatch.FLOATS_PER_CMD
+            val x0 = f[base + 0]
+            val y0 = f[base + 1]
+            val x1 = x0 + f[base + 2]
+            val y1 = y0 + f[base + 3]
+            val u0 = f[base + 4]
+            val v0 = f[base + 5]
+            val u1 = f[base + 6]
+            val v1 = f[base + 7]
+            val r = f[base + 8]
+            val g = f[base + 9]
+            val b = f[base + 10]
+            val a = f[base + 11]
+
+            out = putVert(out, x0, y0, u0, v0, r, g, b, a)
+            out = putVert(out, x1, y0, u1, v0, r, g, b, a)
+            out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+
+            out = putVert(out, x1, y0, u1, v0, r, g, b, a)
+            out = putVert(out, x1, y1, u1, v1, r, g, b, a)
+            out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+        }
+
+        vertexBuffer.position(0)
+        vertexBuffer.put(vertexData, 0, out)
+        vertexBuffer.position(0)
+
+        GLES30.glUseProgram(program)
+        GLES30.glUniform2f(locScreen, screenWidth.toFloat(), screenHeight.toFloat())
+        GLES30.glUniform1i(locTex, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
+        GLES30.glBindVertexArray(vao)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, out * 4, vertexBuffer)
+
+        // Emit one GL draw call per contiguous texture run.
+        var drawCalls = 0
+        var runStart = 0
+        val ints = batch.ints
+        while (runStart < count) {
+            val slot = ints[runStart * DrawBatch.INTS_PER_CMD]
+            var runEnd = runStart + 1
+            while (runEnd < count && ints[runEnd * DrawBatch.INTS_PER_CMD] == slot) {
+                runEnd += 1
+            }
+            val glTex = textures[slot] ?: whiteTex
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, glTex)
+            GLES30.glDrawArrays(
+                GLES30.GL_TRIANGLES,
+                runStart * VERTS_PER_QUAD,
+                (runEnd - runStart) * VERTS_PER_QUAD,
+            )
+            drawCalls += 1
+            runStart = runEnd
+        }
+
+        GLES30.glBindVertexArray(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        lastDrawCalls = drawCalls
+    }
+
+    override fun onSurfaceLost() {
+        program = 0
+        vao = 0
+        vbo = 0
+        locScreen = -1
+        locTex = -1
+        whiteTex = 0
+        textures.clear()
+        lastDrawCalls = 0
+    }
+
+    private fun putVert(
+        offset: Int,
+        x: Float,
+        y: Float,
+        u: Float,
+        v: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float,
+    ): Int {
+        vertexData[offset + 0] = x
+        vertexData[offset + 1] = y
+        vertexData[offset + 2] = u
+        vertexData[offset + 3] = v
+        vertexData[offset + 4] = r
+        vertexData[offset + 5] = g
+        vertexData[offset + 6] = b
+        vertexData[offset + 7] = a
+        return offset + FLOATS_PER_VERT
+    }
+
+    private fun createWhiteTexture(): Int {
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        val pixel = ByteBuffer.allocateDirect(4).apply {
+            put(0xFF.toByte())
+            put(0xFF.toByte())
+            put(0xFF.toByte())
+            put(0xFF.toByte())
+            position(0)
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA,
+            1,
+            1,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            pixel,
+        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        return texId
+    }
+
+    private fun compileShader(type: Int, source: String): Int {
+        val shader = GLES30.glCreateShader(type)
+        GLES30.glShaderSource(shader, source)
+        GLES30.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val info = GLES30.glGetShaderInfoLog(shader)
+            GLES30.glDeleteShader(shader)
+            throw IllegalStateException("Shader compile failed: $info")
+        }
+        return shader
+    }
+
+    private fun linkProgram(vert: Int, frag: Int): Int {
+        val prog = GLES30.glCreateProgram()
+        GLES30.glAttachShader(prog, vert)
+        GLES30.glAttachShader(prog, frag)
+        GLES30.glLinkProgram(prog)
+        val status = IntArray(1)
+        GLES30.glGetProgramiv(prog, GLES30.GL_LINK_STATUS, status, 0)
+        if (status[0] == 0) {
+            val info = GLES30.glGetProgramInfoLog(prog)
+            GLES30.glDeleteProgram(prog)
+            throw IllegalStateException("Program link failed: $info")
+        }
+        return prog
+    }
+
+    companion object {
+        private const val TAG = "Blood2DGL"
+        private const val VERTS_PER_QUAD = 6
+        private const val FLOATS_PER_VERT = 8
+
+        private const val VERTEX_SHADER = """#version 300 es
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+uniform vec2 uScreen;
+out vec2 vUv;
+out vec4 vColor;
+void main() {
+    vec2 ndc = (aPos / uScreen) * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+    vUv = aUv;
+    vColor = aColor;
+}
+"""
+
+        private const val FRAGMENT_SHADER = """#version 300 es
+precision mediump float;
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+    fragColor = texture(uTex, vUv) * vColor;
+}
+"""
+    }
+}

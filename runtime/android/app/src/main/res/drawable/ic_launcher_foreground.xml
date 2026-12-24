@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Background is supplied by @color/ic_launcher_background (#0F1115) -->
+    <!-- Crimson droplet with pixel-bite notch -->
+    <path
+        android:fillColor="#FFE11D48"
+        android:pathData="M54,23 C54,23 32,48 32,63 A22,22 0 0,0 76,63 C76,55 72,46 66,39 L63,39 L63,34 L59,34 L59,29 Z" />
+    <!-- Bright coral specular arc -->
+    <path
+        android:pathData="M49,33 C43,41 38,50 37,59"
+        android:strokeColor="#FFFB7185"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+    <!-- Dark negative-space D-pad cutout -->
+    <path
+        android:fillColor="#FF0F1115"
+        android:pathData="M50,51 L58,51 L58,58 L65,58 L65,66 L58,66 L58,73 L50,73 L50,66 L43,66 L43,58 L50,58 Z" />
+    <!-- Center crimson pivot dot -->
+    <path
+        android:fillColor="#FFE11D48"
+        android:pathData="M54,59.5 A2.5,2.5 0 1,1 53.99,59.5 Z" />
+</vector>

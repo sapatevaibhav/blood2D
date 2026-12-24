@@ -1,0 +1,39 @@
+namespace blood2d.audio
+
+/// Standard SFX event bit flags emitted by games inside `FrameSnapshot.sfx_mask`.
+/// Hosts map active bits to registered SoundPool clips without extra JNI calls per event.
+pub const SFX_NONE: u32 = 0u32
+pub const SFX_TAP: u32 = 1u32 << 0
+pub const SFX_BOUNCE: u32 = 1u32 << 1
+pub const SFX_SCORE: u32 = 1u32 << 2
+pub const SFX_HIT: u32 = 1u32 << 3
+pub const SFX_JUMP: u32 = 1u32 << 4
+
+/// Returns `mask` with `flag` set.
+pub fn trigger(mask: u32, flag: u32) -> u32 {
+    mask | flag
+}
+
+/// Returns whether `flag` is set inside `mask`.
+pub fn has(mask: u32, flag: u32) -> bool {
+    (mask & flag) != 0u32
+}
+
+/// Consumes and clears the current SFX mask.
+pub fn drain(mut mask: u32) -> u32 {
+    let out = mask
+    mask = SFX_NONE
+    out
+}
+
+test "sfx bitmask triggers, checks, and drains without losing concurrent events" {
+    let m: u32 = SFX_NONE
+    m = trigger(m, SFX_TAP)
+    m = trigger(m, SFX_BOUNCE)
+    assert has(m, SFX_TAP)
+    assert has(m, SFX_BOUNCE)
+    assert !has(m, SFX_SCORE)
+    let drained = drain(mut m)
+    assert drained == (SFX_TAP | SFX_BOUNCE)
+    assert m == SFX_NONE
+}

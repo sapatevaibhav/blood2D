@@ -1,0 +1,306 @@
+package dev.blood2d.poc
+
+import android.content.Context
+import android.content.res.AssetManager
+import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+/**
+ * Owns the single serialized render/Blood thread for either Vulkan (`SurfaceView` +
+ * `Choreographer`) or GLES 3.0 (`GLSurfaceView`), low-latency touch draining, and
+ * Blood thread registration.
+ */
+class SurfaceHost(
+    context: Context,
+    private val assets: AssetManager,
+    private val useVulkan: Boolean,
+    private val renderer: RendererBackend,
+    private val audio: AudioEngine,
+    private val hud: PerfHud,
+    private val stressSprites: Int,
+) : GLSurfaceView.Renderer {
+
+    private data class PendingTouch(
+        val action: Int,
+        val pointerId: Int,
+        val x: Float,
+        val y: Float,
+        val eventUptimeMs: Long,
+    )
+
+    private val frameState = FrameState()
+    private val drawBatch = DrawBatch()
+    private val bloodEntered = ThreadLocal<Boolean>()
+    private val pendingTouches = ConcurrentLinkedQueue<PendingTouch>()
+    private val vkFramePending = AtomicBoolean(false)
+    private val choreographer by lazy { Choreographer.getInstance() }
+
+    private var glView: GLSurfaceView? = null
+    private var vkThread: HandlerThread? = null
+    private var vkHandler: Handler? = null
+    private var vkRunning = false
+    private var vkSurfaceActive = false
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
+    private var lastFrameNanos = 0L
+    private var surfaceCount = 0
+    private var assetLabel = "loading..."
+
+    private val vkFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!vkRunning) return
+            choreographer.postFrameCallback(this)
+            val h = vkHandler ?: return
+            if (!vkFramePending.compareAndSet(false, true)) return
+            h.post {
+                try {
+                    if (vkRunning && vkSurfaceActive) stepAndRender(System.nanoTime())
+                } finally {
+                    vkFramePending.set(false)
+                }
+            }
+        }
+    }
+
+    val view: View = if (useVulkan) buildVulkanView(context) else buildGlesView(context)
+
+    fun resume() {
+        audio.resume()
+        if (useVulkan) {
+            vkRunning = true
+            choreographer.postFrameCallback(vkFrameCallback)
+        } else {
+            val g = glView ?: return
+            g.onResume()
+            g.queueEvent {
+                ensureBloodEntered()
+                BloodBridge.nativeResume()
+                lastFrameNanos = 0L
+            }
+        }
+    }
+
+    fun pause() {
+        audio.pause()
+        if (useVulkan) {
+            vkRunning = false
+            choreographer.removeFrameCallback(vkFrameCallback)
+            vkHandler?.post { if (bloodEntered.get() == true) BloodBridge.nativePause() }
+        } else {
+            val g = glView ?: return
+            g.queueEvent { if (bloodEntered.get() == true) BloodBridge.nativePause() }
+            g.onPause()
+            renderer.onSurfaceLost()
+        }
+    }
+
+    fun destroy(isFinishing: Boolean) {
+        if (useVulkan) {
+            val h = vkHandler
+            if (isFinishing && h != null) {
+                val latch = CountDownLatch(1)
+                h.post {
+                    shutdownBlood()
+                    renderer.onSurfaceLost()
+                    latch.countDown()
+                }
+                latch.await()
+            }
+            vkThread?.quitSafely()
+            vkThread = null
+            vkHandler = null
+        } else if (isFinishing) {
+            glView?.queueEvent { shutdownBlood() }
+        }
+        audio.release()
+    }
+
+    private fun buildGlesView(context: Context): GLSurfaceView {
+        val g = object : GLSurfaceView(context) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                enqueueTouch(event) { action, ptr, x, y ->
+                    queueEvent { BloodBridge.nativeTouch(action, ptr, x, y) }
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean = super.performClick()
+        }.apply {
+            setEGLContextClientVersion(3)
+            preserveEGLContextOnPause = false
+            setRenderer(this@SurfaceHost)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+        glView = g
+        return g
+    }
+
+    private fun buildVulkanView(context: Context): SurfaceView {
+        val thread = HandlerThread("blood2d-vk").apply { start() }
+        vkThread = thread
+        val handler = Handler(thread.looper)
+        vkHandler = handler
+
+        return object : SurfaceView(context) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                enqueueTouch(event) { action, ptr, x, y ->
+                    pendingTouches.add(PendingTouch(action, ptr, x, y, event.eventTime))
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean = super.performClick()
+        }.also { sv ->
+            sv.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    val frame = holder.surfaceFrame
+                    val w = frame.width().coerceAtLeast(1)
+                    val h = frame.height().coerceAtLeast(1)
+                    handler.post {
+                        surfaceCount += 1
+                        ensureBloodEntered()
+                        checkAbi()
+                        if (!renderer.attachSurface(holder.surface, w, h)) {
+                            throw IllegalStateException("Vulkan initialization failed")
+                        }
+                        assetLabel = AssetScanner.uploadAll(assets, renderer)
+                        surfaceWidth = w
+                        surfaceHeight = h
+                        BloodBridge.nativeSetStressCount(stressSprites)
+                        BloodBridge.nativeInit(w, h)
+                        BloodBridge.nativeResume()
+                        lastFrameNanos = 0L
+                        vkSurfaceActive = true
+                        Log.i(TAG, "onSurfaceCreated #$surfaceCount backend=${renderer.backendName} ${w}x${h}")
+                    }
+                }
+
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                    handler.post {
+                        if (!vkSurfaceActive) return@post
+                        surfaceWidth = width
+                        surfaceHeight = height
+                        renderer.onSurfaceChanged(width, height)
+                        BloodBridge.nativeInit(width, height)
+                        Log.i(TAG, "onSurfaceChanged ${width}x${height} backend=${renderer.backendName}")
+                    }
+                }
+
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    val latch = CountDownLatch(1)
+                    handler.post {
+                        vkSurfaceActive = false
+                        if (bloodEntered.get() == true) BloodBridge.nativePause()
+                        renderer.onSurfaceLost()
+                        latch.countDown()
+                    }
+                    latch.await()
+                }
+            })
+        }
+    }
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        surfaceCount += 1
+        ensureBloodEntered()
+        checkAbi()
+        renderer.onSurfaceCreated()
+        assetLabel = AssetScanner.uploadAll(assets, renderer)
+        BloodBridge.nativeSetStressCount(stressSprites)
+        lastFrameNanos = 0L
+        Log.i(TAG, "onSurfaceCreated #$surfaceCount backend=${renderer.backendName} abi=${BloodBridge.EXPECTED_ABI_VERSION}")
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        ensureBloodEntered()
+        surfaceWidth = width
+        surfaceHeight = height
+        val rc = BloodBridge.nativeInit(width, height)
+        if (rc != 0) throw IllegalStateException("game_init($width, $height) failed with rc=$rc")
+        renderer.onSurfaceChanged(width, height)
+        Log.i(TAG, "onSurfaceChanged ${width}x${height} -> game_init rc=$rc")
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        stepAndRender(System.nanoTime())
+    }
+
+    private fun stepAndRender(nowNanos: Long) {
+        val dtSec = if (lastFrameNanos == 0L) 0f else ((nowNanos - lastFrameNanos) / 1_000_000_000.0).toFloat()
+        lastFrameNanos = nowNanos
+
+        val submitStart = System.nanoTime()
+        while (true) {
+            val t = pendingTouches.poll() ?: break
+            val lagMs = SystemClock.uptimeMillis() - t.eventUptimeMs
+            BloodBridge.nativeTouch(t.action, t.pointerId, t.x, t.y)
+            Log.i(TAG, "Touch handled in Blood: lagMs=$lagMs ptr=${t.pointerId}")
+        }
+        BloodBridge.nativeUpdate(dtSec)
+        val cmdCount = BloodBridge.readDrawBatch(drawBatch)
+        BloodBridge.readSnapshot(frameState)
+        if (stressSprites == 0) audio.playMask(frameState.sfxMask)
+        renderer.renderBatch(surfaceWidth, surfaceHeight, drawBatch)
+        val submitMs = (System.nanoTime() - submitStart) / 1_000_000.0
+
+        hud.recordFrame(
+            dtSec = dtSec,
+            submitMs = submitMs,
+            useVulkan = useVulkan,
+            renderer = renderer,
+            state = frameState,
+            cmdCount = cmdCount,
+            assetLabel = assetLabel,
+            stressSprites = stressSprites,
+            surfaceCount = surfaceCount,
+        )
+    }
+
+    private inline fun enqueueTouch(event: MotionEvent, dispatch: (Int, Int, Float, Float) -> Unit) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            val idx = event.actionIndex
+            dispatch(MotionEvent.ACTION_DOWN, event.getPointerId(idx), event.getX(idx), event.getY(idx))
+        }
+    }
+
+    private fun checkAbi() {
+        val abi = BloodBridge.nativeAbiVersion()
+        if (abi != BloodBridge.EXPECTED_ABI_VERSION) {
+            throw IllegalStateException("Blood2D ABI mismatch: got $abi, expected ${BloodBridge.EXPECTED_ABI_VERSION}")
+        }
+    }
+
+    private fun ensureBloodEntered() {
+        if (bloodEntered.get() != true) {
+            val rc = BloodBridge.nativeThreadEnter()
+            bloodEntered.set(true)
+            Log.i(TAG, "blood_thread_enter() on ${Thread.currentThread().name} -> $rc")
+        }
+    }
+
+    private fun shutdownBlood() {
+        if (bloodEntered.get() == true) {
+            BloodBridge.nativeShutdown()
+            BloodBridge.nativeThreadLeave()
+            bloodEntered.remove()
+        }
+    }
+
+    companion object {
+        private const val TAG = "Blood2D"
+    }
+}

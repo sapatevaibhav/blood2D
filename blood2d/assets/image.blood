@@ -1,0 +1,86 @@
+namespace blood2d.assets
+
+/// Supported 2D image and sprite source formats.
+@derive(Copy, Eq)
+pub enum ImageFormat {
+    Png
+    Jpeg
+    Webp
+    Gif
+    Bmp
+    Heif
+    Aseprite
+    Unknown
+}
+
+priv fn read_u16_le(bytes: [u8], at: u64) -> u16 {
+    bytes[at].to_u16() | (bytes[at + 1].to_u16() << 8)
+}
+
+priv fn read_u32_be(bytes: [u8], at: u64) -> u32 {
+    (bytes[at].to_u32() << 24)
+        | (bytes[at + 1].to_u32() << 16)
+        | (bytes[at + 2].to_u32() << 8)
+        | bytes[at + 3].to_u32()
+}
+
+/// Identifies image or sprite format from magic header bytes.
+pub fn sniff_format(bytes: [u8]) -> ImageFormat {
+    if bytes.len() >= 8
+        && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+        && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A
+    {
+        return .Png
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return .Jpeg
+    }
+    if bytes.len() >= 12
+        && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+        && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P'
+    {
+        return .Webp
+    }
+    if bytes.len() >= 6
+        && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8'
+        && (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a'
+    {
+        return .Gif
+    }
+    if bytes.len() >= 2 && bytes[0] == 'B' && bytes[1] == 'M' {
+        return .Bmp
+    }
+    if bytes.len() >= 12
+        && bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p'
+        && ((bytes[8] == 'h' && bytes[9] == 'e' && bytes[10] == 'i')
+            || (bytes[8] == 'm' && bytes[9] == 'i' && bytes[10] == 'f'))
+    {
+        return .Heif
+    }
+    if bytes.len() >= 6 && read_u16_le(bytes, 4) == 0xA5E0u16 {
+        return .Aseprite
+    }
+    .Unknown
+}
+
+/// Reads PNG (width, height) from the IHDR chunk without decoding pixels.
+pub fn png_dimensions(bytes: [u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || !(sniff_format(bytes) is .Png) {
+        return .None
+    }
+    .Some((read_u32_be(bytes, 16), read_u32_be(bytes, 20)))
+}
+
+test "image format sniffing covers png, jpeg, webp, gif, bmp, heif, and aseprite" {
+    let png = [0x89u8, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 16, 0, 0, 0, 24]
+    assert sniff_format(png) is .Png
+    assert png_dimensions(png) is .Some((16, 24))
+
+    assert sniff_format([0xFFu8, 0xD8, 0xFF, 0xE0]) is .Jpeg
+    assert sniff_format(b"RIFF\x00\x00\x00\x00WEBP") is .Webp
+    assert sniff_format(b"GIF89a") is .Gif
+    assert sniff_format(b"BM\x00\x00") is .Bmp
+    assert sniff_format(b"\x00\x00\x00\x18ftypheic") is .Heif
+    assert sniff_format([0u8, 0, 0, 0, 0xE0, 0xA5]) is .Aseprite
+    assert sniff_format(b"nope") is .Unknown
+}

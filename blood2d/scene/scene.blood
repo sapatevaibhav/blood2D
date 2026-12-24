@@ -1,0 +1,33 @@
+namespace blood2d.scene
+
+/// Minimal scene lifecycle state stored flat inside fixed game state structs.
+@derive(Copy, Eq)
+pub enum SceneKind {
+    Menu
+    Playing
+    Paused
+}
+
+pub fn SceneKind.to_u32(s: SceneKind) -> u32 {
+    match s {
+        .Menu => 0,
+        .Playing => 1,
+        .Paused => 2,
+    }
+}
+
+pub fn scene_from_u32(code: u32) -> SceneKind {
+    if code == 0 {
+        .Menu
+    } else if code == 2 {
+        .Paused
+    } else {
+        .Playing
+    }
+}
+
+test "scene kind round-trips via u32" {
+    assert scene_from_u32(SceneKind.Menu.to_u32()) is .Menu
+    assert scene_from_u32(SceneKind.Playing.to_u32()) is .Playing
+    assert scene_from_u32(SceneKind.Paused.to_u32()) is .Paused
+}

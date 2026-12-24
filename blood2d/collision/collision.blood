@@ -1,0 +1,49 @@
+namespace blood2d.collision
+
+/// 2D circle shape for overlap checks.
+@repr(C) @derive(Copy, Eq)
+pub struct Circle {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub radius: f32 = 0.0
+}
+
+pub fn rect_contains(r: blood2d.math.Rect, p: blood2d.math.Vec2) -> bool {
+    p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+}
+
+pub fn rect_overlaps(a: blood2d.math.Rect, b: blood2d.math.Rect) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+pub fn circle_overlaps(a: Circle, b: Circle) -> bool {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    let rad = a.radius + b.radius
+    dx * dx + dy * dy <= rad * rad
+}
+
+pub fn rect_overlaps_circle(r: blood2d.math.Rect, c: Circle) -> bool {
+    let cx = blood2d.math.clamp_f32(c.x, r.x, r.x + r.w)
+    let cy = blood2d.math.clamp_f32(c.y, r.y, r.y + r.h)
+    let dx = c.x - cx
+    let dy = c.y - cy
+    dx * dx + dy * dy <= c.radius * c.radius
+}
+
+test "aabb and circle overlap checks" {
+    let a = blood2d.math.Rect.new(0.0, 0.0, 10.0, 10.0)
+    let b = blood2d.math.Rect.new(5.0, 5.0, 10.0, 10.0)
+    let c = blood2d.math.Rect.new(20.0, 0.0, 5.0, 5.0)
+    assert rect_overlaps(a, b)
+    assert !rect_overlaps(a, c)
+    assert rect_contains(a, blood2d.math.Vec2.new(5.0, 5.0))
+    assert !rect_contains(a, blood2d.math.Vec2.new(11.0, 5.0))
+
+    let c1 = Circle { x: 0.0, y: 0.0, radius: 5.0 }
+    let c2 = Circle { x: 8.0, y: 0.0, radius: 4.0 }
+    let c3 = Circle { x: 10.0, y: 0.0, radius: 4.0 }
+    assert circle_overlaps(c1, c2)
+    assert !circle_overlaps(c1, c3)
+    assert rect_overlaps_circle(a, c2)
+}

@@ -1,0 +1,112 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// Load generated/android.properties (emitted from package.blood + info.json) if present.
+val generatedProps = Properties().apply {
+    val f = rootProject.file("../../generated/android.properties")
+    if (f.exists()) {
+        f.inputStream().use { load(it) }
+    }
+}
+
+fun bloodProp(key: String, default: String): String =
+    (project.findProperty(key) as String?) ?: generatedProps.getProperty(key) ?: default
+
+val bloodAppName = bloodProp("blood2d.appName", "Blood2D App")
+val bloodAppId = bloodProp("blood2d.appId", "dev.blood2d.app")
+val bloodVersionName = bloodProp("blood2d.versionName", "0.1.0")
+val bloodVersionCode = bloodProp("blood2d.versionCode", "1").toInt()
+val bloodOrientation = bloodProp("blood2d.orientation", "portrait")
+val bloodMinSdk = bloodProp("blood2d.minSdk", "28").toInt()
+val bloodRenderer = bloodProp("blood2d.renderer", "vulkan").lowercase()
+
+require(bloodRenderer in setOf("vulkan", "gles3", "auto")) {
+    "Invalid blood2d.renderer='$bloodRenderer' (expected vulkan, gles3, or auto)"
+}
+
+val enableVulkan = bloodRenderer == "vulkan" || bloodRenderer == "auto"
+val enableGles3 = bloodRenderer == "gles3" || bloodRenderer == "auto"
+
+android {
+    namespace = "dev.blood2d.poc"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        applicationId = bloodAppId
+        minSdk = bloodMinSdk
+        targetSdk = 36
+        versionCode = bloodVersionCode
+        versionName = bloodVersionName
+
+        resValue("string", "app_name", bloodAppName)
+        manifestPlaceholders["screenOrientation"] = bloodOrientation
+
+        buildConfigField("String", "RENDERER_MODE", "\"$bloodRenderer\"")
+        buildConfigField("boolean", "ENABLE_VULKAN", enableVulkan.toString())
+        buildConfigField("boolean", "ENABLE_GLES3", enableGles3.toString())
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=none",
+                    "-DBLOOD2D_ENABLE_VULKAN=${if (enableVulkan) "ON" else "OFF"}",
+                )
+            }
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            if (enableVulkan) {
+                java.srcDir("src/rendererVulkan/kotlin")
+            }
+            if (enableGles3) {
+                java.srcDir("src/rendererGles3/kotlin")
+            }
+            when (bloodRenderer) {
+                "vulkan" -> java.srcDir("src/modeVulkan/kotlin")
+                "gles3" -> java.srcDir("src/modeGles3/kotlin")
+                else -> java.srcDir("src/modeAuto/kotlin")
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    // Intentionally empty: zero external runtime dependencies.
+}

@@ -1,0 +1,477 @@
+namespace game
+
+pub const ABI_VERSION: u32 = 5
+priv const TRAIL_LEN: u64 = 5
+priv const MAX_STRESS_SPRITES: u32 = 2000
+
+/// Metadata returned when Blood decodes an Aseprite (.ase / .aseprite) asset on-device.
+@repr(C) @derive(Copy)
+pub struct AseInfo {
+    pub strip_width: u32 = 0
+    pub height: u32 = 0
+    pub frame_count: u32 = 0
+    pub frame_duration_ms: u32 = 0
+    pub loop_mode: u32 = 0
+}
+
+/// Full simulation state kept inside Blood's 256-byte aligned state slot.
+@repr(C) @derive(Copy)
+pub struct GameState {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub size: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub color_index: u32 = 0
+    pub anim_time: f32 = 0.0
+    pub anim_frames: u32 = 2
+    pub anim_dur_ms: u32 = 150
+    pub anim_mode: u32 = 0
+    pub stress_count: u32 = 0
+    pub paused: u32 = 0
+    pub initialized: u32 = 0
+    pub touch_count: u32 = 0
+    pub bounce_count: u32 = 0
+    pub tick_count: u32 = 0
+    pub scene: u32 = 1
+    pub pending_sfx: u32 = 0
+    pub trail_x: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+extern service StateSlot {
+    fn ptr() -> std.ffi.MutPtr<GameState> = "blood2d_state_slot"
+}
+
+priv fn palette_color(index: u32) -> blood2d.math.Color {
+    let slot = index % 4
+    if slot == 0 {
+        blood2d.math.Color.from_hex(0x38BDF8, 1.0) // Teal
+    } else if slot == 1 {
+        blood2d.math.Color.from_hex(0xFB7185, 1.0) // Coral
+    } else if slot == 2 {
+        blood2d.math.Color.from_hex(0x4ADE80, 1.0) // Lime
+    } else {
+        blood2d.math.Color.from_hex(0xFBBF24, 1.0) // Amber
+    }
+}
+
+priv fn square_size_for(w: f32, h: f32) -> f32 {
+    let short_side = blood2d.math.min_f32(w, h)
+    blood2d.math.clamp_f32(short_side * 0.18, 72.0, 224.0)
+}
+
+@overflow(wrap)
+priv fn hash_u32(seed: u32) -> u32 {
+    let x = seed * 747796405u32 + 2891336453u32
+    let word = ((x >> ((x >> 28u32) + 4u32)) ^ x) * 277803737u32
+    (word >> 22u32) ^ word
+}
+
+priv fn hash_unit(seed: u32) -> f32 {
+    (hash_u32(seed) & 0xFFFFu32).to_f32() / 65535.0
+}
+
+/// Stateless triangle-wave bounce in [0, span] for deterministic high-count stress testing.
+priv fn ping_pong(pos: f32, span: f32) -> f32 {
+    if span <= 0.0 { return 0.0 }
+    let period = span * 2.0
+    let k = (pos / period).to_i64().to_f32()
+    let m = pos - k * period
+    let w = if m < 0.0 { m + period } else { m }
+    if w <= span { w } else { period - w }
+}
+
+priv fn sim_init(mut s: GameState, width: u32, height: u32) -> i32 {
+    if width == 0 || height == 0 { return -1 }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let sz = square_size_for(w, h)
+    let max_x = if w > sz { w - sz } else { 0.0 }
+    let max_y = if h > sz { h - sz } else { 0.0 }
+
+    if s.initialized == 0 {
+        let start_x = max_x * 0.5
+        s = GameState {
+            x: start_x,
+            y: max_y * 0.5,
+            size: sz,
+            vx: w * 0.45,
+            width: w,
+            height: h,
+            color_index: 0,
+            anim_time: 0.0,
+            anim_frames: if s.anim_frames == 0 { 2 } else { s.anim_frames },
+            anim_dur_ms: if s.anim_dur_ms == 0 { 150 } else { s.anim_dur_ms },
+            anim_mode: s.anim_mode,
+            stress_count: s.stress_count,
+            paused: 0,
+            initialized: 1,
+            touch_count: 0,
+            bounce_count: 0,
+            tick_count: 0,
+            scene: blood2d.scene.SceneKind.Playing.to_u32(),
+            trail_x: [start_x, start_x, start_x, start_x, start_x],
+        }
+    } else {
+        let sign = if s.vx < 0.0 { -1.0 } else { 1.0 }
+        s.width = w
+        s.height = h
+        s.size = sz
+        s.vx = sign * w * 0.45
+        s.x = blood2d.math.clamp_f32(s.x, 0.0, max_x)
+        s.y = max_y * 0.5
+        for i in 0..TRAIL_LEN {
+            s.trail_x[i] = blood2d.math.clamp_f32(s.trail_x[i], 0.0, max_x)
+        }
+    }
+    0
+}
+
+priv fn sim_update(mut s: GameState, delta_seconds: f32) {
+    if s.initialized == 0 || s.paused != 0 { return }
+    let dt = blood2d.core.clamp_dt(delta_seconds, blood2d.core.DEFAULT_MAX_DT)
+    if dt <= 0.0 { return }
+
+    if s.tick_count % 3 == 0 {
+        let i: u64 = TRAIL_LEN - 1
+        while i > 0 {
+            s.trail_x[i] = s.trail_x[i - 1]
+            i -= 1
+        }
+        s.trail_x[0] = s.x
+    }
+
+    let max_x = if s.width > s.size { s.width - s.size } else { 0.0 }
+    let next_x = s.x + s.vx * dt
+
+    if next_x <= 0.0 {
+        s.x = 0.0
+        if s.vx < 0.0 {
+            s.vx = -s.vx
+            s.bounce_count += 1
+            s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_BOUNCE)
+        }
+    } else if next_x >= max_x {
+        s.x = max_x
+        if s.vx > 0.0 {
+            s.vx = -s.vx
+            s.bounce_count += 1
+            s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_BOUNCE)
+        }
+    } else {
+        s.x = next_x
+    }
+    s.anim_time += dt
+    s.tick_count += 1
+}
+
+priv fn sim_touch(mut s: GameState, action: i32, _pointer_id: i32, _x: f32, _y: f32) {
+    if s.initialized == 0 { return }
+    if blood2d.input.touch_action_from_raw(action) is .Down {
+        s.vx = -s.vx
+        s.touch_count += 1
+        s.color_index = (s.color_index + 1) % 4
+        s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_TAP)
+    }
+}
+
+priv fn active_clip(s: GameState) -> blood2d.animation.Clip {
+    let frames = if s.anim_frames == 0 { 1u32 } else { s.anim_frames }
+    let mode = blood2d.animation.loop_mode_from_ase(s.anim_mode.to_u8())
+    blood2d.animation.Clip.new(0, frames - 1, s.anim_dur_ms.to_u16(), mode)
+}
+
+priv fn build_stress_commands(s: GameState, mut out: [blood2d.graphics.DrawCmd]) -> u32 {
+    let target = if s.stress_count > MAX_STRESS_SPRITES { MAX_STRESS_SPRITES } else { s.stress_count }
+    let max_out = out.len().to_u32()
+    let count = if target < max_out { target } else { max_out }
+    let frames = if s.anim_frames == 0 { 1u32 } else { s.anim_frames }
+    let clip = active_clip(s)
+    let dir_sign = if s.vx < 0.0 { -1.0 } else { 1.0 }
+    let n: u64 = 0
+
+    for i in 0..count {
+        let base = i * 5 + 17
+        let sz = 48.0 + hash_unit(base) * 32.0
+        let span_x = blood2d.math.max_f32(1.0, s.width - sz)
+        let span_y = blood2d.math.max_f32(1.0, s.height - sz - 200.0)
+        let speed_x = (140.0 + hash_unit(base + 1) * 360.0) * dir_sign
+        let speed_y = 90.0 + hash_unit(base + 2) * 260.0
+        let phase_x = hash_unit(base + 3) * span_x * 2.0
+        let phase_y = hash_unit(base + 4) * span_y * 2.0
+
+        let raw_x = phase_x + s.anim_time * speed_x
+        let raw_y = phase_y + s.anim_time * speed_y
+        let px = ping_pong(raw_x, span_x)
+        let py = 120.0 + ping_pong(raw_y, span_y)
+
+        let frame_idx = clip.sample(s.anim_time + hash_unit(base + 3) * 0.5)
+        let uv = blood2d.graphics.strip_frame_uv(frame_idx, frames)
+        let color = palette_color((i + s.color_index) % 4)
+        n = blood2d.graphics.push_cmd(
+            mut out,
+            n,
+            blood2d.graphics.sprite_cmd(1, blood2d.math.Rect.new(px, py, sz, sz), uv, color),
+        )
+    }
+    n.to_u32()
+}
+
+priv fn build_draw_commands(s: GameState, mut out: [blood2d.graphics.DrawCmd]) -> u32 {
+    if s.initialized == 0 { return 0 }
+    if s.stress_count > 0 {
+        return build_stress_commands(s, mut out)
+    }
+
+    let n: u64 = 0
+    let accent = palette_color(s.color_index)
+
+    let band_y = s.y - 24.0
+    let band_h = s.size + 48.0
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(
+            blood2d.math.Rect.new(0.0, band_y, s.width, band_h),
+            blood2d.math.Color.from_hex(0x161B24, 1.0),
+        ),
+    )
+
+    let rail_color = blood2d.math.Color.from_hex(0x283244, 1.0)
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(blood2d.math.Rect.new(0.0, band_y, s.width, 3.0), rail_color),
+    )
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(blood2d.math.Rect.new(0.0, band_y + band_h - 3.0, s.width, 3.0), rail_color),
+    )
+
+    for i in 0..TRAIL_LEN {
+        let rev = TRAIL_LEN - 1 - i
+        let alpha = (TRAIL_LEN - rev).to_f32() * 0.08
+        let inset = (rev + 1).to_f32() * 10.0
+        let sz = blood2d.math.max_f32(16.0, s.size - inset * 2.0)
+        n = blood2d.graphics.push_cmd(
+            mut out, n,
+            blood2d.graphics.quad_cmd(
+                blood2d.math.Rect.new(s.trail_x[rev] + inset, s.y + inset, sz, sz),
+                blood2d.math.Color.with_alpha(accent, alpha),
+            ),
+        )
+    }
+
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.quad_cmd(
+            blood2d.math.Rect.new(s.x + s.size * 0.12, s.y + s.size + 6.0, s.size * 0.76, 14.0),
+            blood2d.math.Color.rgba(0.0, 0.0, 0.0, 0.45),
+        ),
+    )
+
+    let frames = if s.anim_frames == 0 { 1u32 } else { s.anim_frames }
+    let frame_idx = active_clip(s).sample(s.anim_time)
+    let uv = blood2d.graphics.strip_frame_uv(frame_idx, frames)
+    let flipped_uv = if s.vx < 0.0 {
+        blood2d.math.Rect.new(uv.x + uv.w, uv.y, -uv.w, uv.h)
+    } else {
+        uv
+    }
+    n = blood2d.graphics.push_cmd(
+        mut out, n,
+        blood2d.graphics.sprite_cmd(
+            1,
+            blood2d.math.Rect.new(s.x, s.y, s.size, s.size),
+            flipped_uv,
+            accent,
+        ),
+    )
+    n.to_u32()
+}
+
+priv fn to_snapshot(s: GameState) -> blood2d.core.FrameSnapshot {
+    let c = palette_color(s.color_index)
+    let draw_count = if s.stress_count > 0 { s.stress_count } else { (3 + TRAIL_LEN + 2).to_u32() }
+    blood2d.core.FrameSnapshot {
+        x: s.x,
+        y: s.y,
+        size: s.size,
+        vx: s.vx,
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        width: s.width,
+        height: s.height,
+        paused: s.paused,
+        initialized: s.initialized,
+        touch_count: s.touch_count,
+        bounce_count: s.bounce_count,
+        tick_count: s.tick_count,
+        draw_count,
+        scene: s.scene,
+        sfx_mask: s.pending_sfx,
+    }
+}
+
+priv fn load_state() -> GameState needs { StateSlot, std.Unsafe } {
+    StateSlot.ptr().read()
+}
+
+priv fn store_state(move s: GameState) needs { StateSlot, std.Unsafe } {
+    StateSlot.ptr().write(move s)
+}
+
+@export("game_abi_version")
+pub fn abi_version() -> u32 { ABI_VERSION }
+
+@export("game_init")
+pub fn init(width: u32, height: u32) -> i32 {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        let rc = sim_init(mut s, width, height)
+        store_state(move s)
+        rc
+    }
+}
+
+@export("game_update")
+pub fn update(delta_seconds: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_update(mut s, delta_seconds)
+        store_state(move s)
+    }
+}
+
+@export("game_touch")
+pub fn touch(action: i32, pointer_id: i32, x: f32, y: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_touch(mut s, action, pointer_id, x, y)
+        store_state(move s)
+    }
+}
+
+@export("game_snapshot")
+pub fn snapshot(mut out: blood2d.core.FrameSnapshot) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        out = to_snapshot(s)
+        if s.pending_sfx != 0 {
+            s.pending_sfx = blood2d.audio.SFX_NONE
+            store_state(move s)
+        }
+    }
+}
+
+@export("game_render_commands")
+pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
+    provide { StateSlot, std.Unsafe } {
+        build_draw_commands(load_state(), mut out)
+    }
+}
+
+@export("game_set_stress_count")
+pub fn set_stress_count(count: u32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.stress_count = if count > MAX_STRESS_SPRITES { MAX_STRESS_SPRITES } else { count }
+        store_state(move s)
+    }
+}
+
+/// Decodes a raw Aseprite (.ase / .aseprite) binary buffer directly in Blood, packs all
+/// frames side-by-side into `out_rgba`, stores clip timing in `GameState`, and writes metadata
+/// to `out_info`. Returns 0 on success, negative on error, or required byte count if too small.
+@export("game_decode_aseprite")
+pub fn decode_aseprite(src: [u8], mut out_rgba: [u8], mut out_info: AseInfo) -> i32 {
+    provide { StateSlot, std.Unsafe } {
+        let sprite = blood2d.assets.parse_aseprite(src) catch { _ => return -1 }
+        let fc = sprite.frames.len().to_u32()
+        if fc == 0 || sprite.width == 0 || sprite.height == 0 {
+            return -2
+        }
+        let dur_ms = sprite.frames[0].duration_ms.to_u32()
+        let loop_mode = if sprite.tags.len() > 0 { sprite.tags[0].direction.to_u32() } else { 0u32 }
+        let strip_w = sprite.width.to_u32() * fc
+        let h = sprite.height.to_u32()
+        out_info = AseInfo {
+            strip_width: strip_w,
+            height: h,
+            frame_count: fc,
+            frame_duration_ms: dur_ms,
+            loop_mode,
+        }
+
+        let s = load_state()
+        s.anim_frames = fc
+        s.anim_dur_ms = dur_ms
+        s.anim_mode = loop_mode
+        store_state(move s)
+
+        let strip = sprite.pack_strip_rgba()
+        if strip.len() > out_rgba.len() {
+            return strip.len().to_i32()
+        }
+        for i in 0..strip.len() {
+            out_rgba[i] = strip[i]
+        }
+        0
+    }
+}
+
+@export("game_pause")
+pub fn pause() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 1
+        s.scene = blood2d.scene.SceneKind.Paused.to_u32()
+        store_state(move s)
+    }
+}
+
+@export("game_resume")
+pub fn resume() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 0
+        s.scene = blood2d.scene.SceneKind.Playing.to_u32()
+        store_state(move s)
+    }
+}
+
+@export("game_shutdown")
+pub fn shutdown() {
+    provide { StateSlot, std.Unsafe } {
+        store_state(GameState {})
+    }
+}
+
+test "game simulation fits slot, bounces, animates, and supports stress batching" {
+    assert std.mem.size_of<GameState>() <= 256
+    let s = GameState {}
+    assert sim_init(mut s, 0, 100) == -1
+    assert sim_init(mut s, 1000, 2000) == 0
+    assert s.initialized == 1
+
+    sim_update(mut s, 0.016)
+    assert s.tick_count == 1
+
+    let cmds: [blood2d.graphics.DrawCmd; 16] = [
+        blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {},
+        blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {},
+        blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {},
+        blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {}, blood2d.graphics.DrawCmd {},
+    ]
+    assert build_draw_commands(s, mut cmds) == 10
+    sim_touch(mut s, 0, 0, 500.0, 1000.0)
+    assert s.vx < 0.0 && s.touch_count == 1
+    assert blood2d.audio.has(s.pending_sfx, blood2d.audio.SFX_TAP)
+
+    // Stress mode emits exactly min(stress_count, out.len()) textured sprites.
+    s.stress_count = 1000
+    assert build_draw_commands(s, mut cmds) == 16
+    assert cmds[0].tex_id == 1 && cmds[15].tex_id == 1
+    assert ping_pong(250.0, 100.0) == 50.0
+    assert ping_pong(-20.0, 100.0) == 20.0
+}

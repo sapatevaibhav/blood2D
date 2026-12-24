@@ -1,0 +1,9 @@
+{
+  "app_name": "Moving Hero",
+  "app_id": "dev.blood2d.movinghero",
+  "version_name": "0.5.0",
+  "version_code": 5,
+  "orientation": "portrait",
+  "renderer": "vulkan",
+  "min_sdk": 28
+}

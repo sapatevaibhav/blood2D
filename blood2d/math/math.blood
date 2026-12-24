@@ -1,0 +1,81 @@
+namespace blood2d.math
+
+/// 2D floating-point vector.
+@repr(C) @derive(Copy, Eq)
+pub struct Vec2 {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub fn Vec2.new(x: f32, y: f32) -> Vec2 { Vec2 { x, y } }
+pub fn Vec2.zero() -> Vec2 { Vec2 { x: 0.0, y: 0.0 } }
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x + b.x, y: a.y + b.y } }
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 { Vec2 { x: a.x - b.x, y: a.y - b.y } }
+pub fn Vec2.scale(v: Vec2, s: f32) -> Vec2 { Vec2 { x: v.x * s, y: v.y * s } }
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f32 { a.x * b.x + a.y * b.y }
+pub fn Vec2.len_sq(v: Vec2) -> f32 { v.x * v.x + v.y * v.y }
+
+/// Axis-aligned rectangle in screen or world coordinates.
+@repr(C) @derive(Copy, Eq)
+pub struct Rect {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub fn Rect.new(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+pub fn Rect.center(r: Rect) -> Vec2 { Vec2 { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 } }
+
+/// Straight-alpha RGBA color in [0.0, 1.0].
+@repr(C) @derive(Copy, Eq)
+pub struct Color {
+    pub r: f32 = 1.0
+    pub g: f32 = 1.0
+    pub b: f32 = 1.0
+    pub a: f32 = 1.0
+}
+
+pub fn Color.rgba(r: f32, g: f32, b: f32, a: f32) -> Color { Color { r, g, b, a } }
+pub fn Color.rgb(r: f32, g: f32, b: f32) -> Color { Color { r, g, b, a: 1.0 } }
+pub fn Color.white() -> Color { Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
+pub fn Color.black() -> Color { Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }
+pub fn Color.with_alpha(c: Color, a: f32) -> Color { Color { a, ..c } }
+
+pub fn Color.from_hex(rgb: u32, a: f32) -> Color {
+    let r = ((rgb >> 16) & 0xFF).to_f32() / 255.0
+    let g = ((rgb >> 8) & 0xFF).to_f32() / 255.0
+    let b = (rgb & 0xFF).to_f32() / 255.0
+    Color { r, g, b, a }
+}
+
+pub fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn min_f32(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn max_f32(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn abs_f32(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+test "vec2, rect, and color math helpers" {
+    let a = Vec2.new(3.0, 4.0)
+    let b = Vec2.new(1.0, 2.0)
+    assert Vec2.add(a, b) == Vec2.new(4.0, 6.0)
+    assert Vec2.dot(a, b) == 11.0
+    assert Vec2.len_sq(a) == 25.0
+
+    let r = Rect.new(10.0, 20.0, 100.0, 50.0)
+    assert r.right() == 110.0
+    assert r.bottom() == 70.0
+    assert r.center() == Vec2.new(60.0, 45.0)
+
+    let c = Color.from_hex(0x38BDF8, 1.0)
+    assert c.r > 0.2 && c.r < 0.23
+    assert c.g > 0.73 && c.g < 0.75
+    assert c.b > 0.96 && c.b < 0.98
+    assert clamp_f32(1.5, 0.0, 1.0) == 1.0
+    assert lerp_f32(0.0, 10.0, 0.25) == 2.5
+}
