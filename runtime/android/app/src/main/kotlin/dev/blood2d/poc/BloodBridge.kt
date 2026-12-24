@@ -50,13 +50,13 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 
     companion object {
         const val MAX_COMMANDS: Int = 2048
-        const val FLOATS_PER_CMD: Int = 12
+        const val FLOATS_PER_CMD: Int = 15
         const val INTS_PER_CMD: Int = 2
     }
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 7
+    const val EXPECTED_ABI_VERSION: Int = 8
 
     init {
         System.loadLibrary("blood_game")
@@ -69,6 +69,7 @@ object BloodBridge {
     @JvmStatic external fun nativeInit(width: Int, height: Int): Int
     @JvmStatic external fun nativeUpdate(deltaSeconds: Float)
     @JvmStatic external fun nativeTouch(action: Int, pointerId: Int, x: Float, y: Float)
+    @JvmStatic external fun nativeSetSafeInsets(left: Float, top: Float, right: Float, bottom: Float)
     @JvmStatic external fun nativeSetStressCount(count: Int)
     @JvmStatic external fun nativeRegisterAsset(
         slot: Int,

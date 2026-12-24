@@ -10,7 +10,7 @@ namespace {
 
 constexpr const char* kTag = "Blood2D";
 constexpr size_t kMaxDrawCmds = 2048;
-constexpr int32_t kFloatsPerCmd = 12; // x, y, w, h, u0, v0, u1, v1, r, g, b, a
+constexpr int32_t kFloatsPerCmd = 15; // x, y, w, h, u0, v0, u1, v1, r, g, b, a, rotation, pivot_x, pivot_y
 constexpr int32_t kIntsPerCmd = 2;    // tex_id, kind
 
 // Serialized on the single render thread to avoid per-frame heap/stack overhead.
@@ -152,6 +152,24 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterAsset(
         return -1;
     }
     return static_cast<jint>(rc);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeSetSafeInsets(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jfloat left,
+    jfloat top,
+    jfloat right,
+    jfloat bottom
+) {
+    game_set_safe_insets(
+        static_cast<float>(left),
+        static_cast<float>(top),
+        static_cast<float>(right),
+        static_cast<float>(bottom)
+    );
+    check_trap(env, "game_set_safe_insets");
 }
 
 JNIEXPORT void JNICALL
@@ -335,6 +353,9 @@ Java_dev_blood2d_poc_BloodBridge_nativeRenderCommands(
         g_float_buf[f + 9] = g_cmds[i].g;
         g_float_buf[f + 10] = g_cmds[i].b;
         g_float_buf[f + 11] = g_cmds[i].a;
+        g_float_buf[f + 12] = g_cmds[i].rotation;
+        g_float_buf[f + 13] = g_cmds[i].pivot_x;
+        g_float_buf[f + 14] = g_cmds[i].pivot_y;
 
         const size_t k = i * static_cast<size_t>(kIntsPerCmd);
         g_int_buf[k + 0] = static_cast<jint>(g_cmds[i].tex_id);

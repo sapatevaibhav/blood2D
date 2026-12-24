@@ -46,11 +46,6 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
 
-      - name: Set up Gradle 8.14.5
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.5"
-
       - name: Install Blood 0.0.22
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
@@ -63,10 +58,10 @@ jobs:
           BLOOD2D_RENDERER: ${{ matrix.renderer }}
         run: |
           ./tools/build-blood-android.sh examples/moving-hero
-          gradle -p runtime/android assembleDebug --no-daemon
+          ./runtime/android/gradlew -p runtime/android assembleDebug --no-daemon
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: moving-hero-${{ matrix.renderer }}-debug
-          path: runtime/android/app/build/outputs/apk/debug/app-debug.apk
+          path: build/outputs/apk/moving_hero-${{ matrix.renderer }}-debug.apk

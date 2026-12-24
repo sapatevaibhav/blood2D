@@ -22,6 +22,10 @@ find_gradle() {
     echo "$GRADLE_BIN"
     return 0
   fi
+  if [[ -x "$ROOT_DIR/runtime/android/gradlew" ]]; then
+    echo "$ROOT_DIR/runtime/android/gradlew"
+    return 0
+  fi
   local cached
   # Prefer Gradle 8.x for compatibility with pinned AGP 8.13.2.
   cached="$(find "$HOME/.gradle/wrapper/dists" -path '*/gradle-8.*' -name gradle -type f 2>/dev/null | sort | tail -n 1 || true)"
@@ -155,6 +159,7 @@ Package {
             "game_init",
             "game_update",
             "game_touch",
+            "game_set_safe_insets",
             "game_snapshot",
             "game_render_commands",
             "game_set_stress_count",
@@ -185,12 +190,14 @@ EOF
   cat > "$dir/game.blood" <<EOF
 namespace $pkg_name
 
-pub const ABI_VERSION: u32 = 7
+pub const ABI_VERSION: u32 = 8
+priv const VIRTUAL_W: f32 = 540.0
+priv const VIRTUAL_H: f32 = 960.0
 
 @repr(C) @derive(Copy)
 pub struct GameState {
-    pub x: f32 = 0.0
-    pub y: f32 = 0.0
+    pub x: f32 = 270.0
+    pub y: f32 = 480.0
     pub width: f32 = 0.0
     pub height: f32 = 0.0
     pub initialized: u32 = 0
@@ -198,6 +205,8 @@ pub struct GameState {
     pub touch_count: u32 = 0
     pub tick_count: u32 = 0
     pub pending_sfx: u32 = 0
+    pub safe: blood2d.math.SafeInsets = blood2d.math.SafeInsets {}
+    pub viewport: blood2d.math.Viewport = blood2d.math.Viewport {}
     pub touches: blood2d.input.TouchTracker = blood2d.input.TouchTracker {}
 }
 
@@ -219,9 +228,36 @@ priv fn store_assets(move t: blood2d.assets.AssetTable) needs { AssetSlot, std.U
 @export("game_init")
 pub fn init(width: u32, height: u32) -> i32 {
     provide { StateSlot, std.Unsafe } {
-        let s = GameState { x: width.to_f32() * 0.5, y: height.to_f32() * 0.5, width: width.to_f32(), height: height.to_f32(), initialized: 1 }
+        let prev = load_state()
+        let w = width.to_f32()
+        let h = height.to_f32()
+        let vp = blood2d.math.Viewport.new(w, h, VIRTUAL_W, VIRTUAL_H, .Contain).with_safe_insets(prev.safe)
+        let s = GameState {
+            x: if prev.initialized != 0 { prev.x } else { VIRTUAL_W * 0.5 },
+            y: if prev.initialized != 0 { prev.y } else { VIRTUAL_H * 0.5 },
+            width: w,
+            height: h,
+            initialized: 1,
+            paused: 0,
+            touch_count: prev.touch_count,
+            tick_count: prev.tick_count,
+            pending_sfx: prev.pending_sfx,
+            safe: prev.safe,
+            viewport: vp,
+            touches: prev.touches,
+        }
         store_state(move s)
         0
+    }
+}
+
+@export("game_set_safe_insets")
+pub fn set_safe_insets(left: f32, top: f32, right: f32, bottom: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.safe = blood2d.math.SafeInsets { left, top, right, bottom }
+        s.viewport = s.viewport.with_safe_insets(s.safe)
+        store_state(move s)
     }
 }
 
@@ -240,9 +276,10 @@ pub fn update(delta_seconds: f32) {
 pub fn touch(action: i32, pointer_id: i32, x: f32, y: f32) {
     provide { StateSlot, std.Unsafe } {
         let s = load_state()
-        s.touches.apply(action, pointer_id, x, y)
+        let v = s.viewport.screen_to_virtual(x, y)
+        s.touches.apply(action, pointer_id, v.x, v.y)
         if blood2d.input.touch_action_from_raw(action) is .Down {
-            s.x = x; s.y = y; s.touch_count += 1
+            s.x = v.x; s.y = v.y; s.touch_count += 1
             s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_TAP)
         }
         store_state(move s)
@@ -266,8 +303,11 @@ pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
         let n: u64 = 0
         // Look up any uploaded sprite by path (e.g. load_assets().find("player.aseprite")).
         let _assets = load_assets()
-        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(blood2d.math.Rect.new(s.x - 48.0, s.y - 48.0, 96.0, 96.0), blood2d.math.Color.from_hex(0x38BDF8, 1.0)))
-        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP OR DRAG", s.width * 0.5, s.height * 0.25, 4.0, blood2d.math.Color.from_hex(0xCBD5E1, 1.0))
+        let safe = s.viewport.safe_rect()
+        let box = s.viewport.to_screen_rect(blood2d.math.Rect.new(s.x - 32.0, s.y - 32.0, 64.0, 64.0))
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(box, blood2d.math.Color.from_hex(0x38BDF8, 1.0)))
+        let pos = s.viewport.virtual_to_screen(safe.x + safe.w * 0.5, safe.y + 40.0)
+        n = blood2d.graphics.draw_text_centered(mut out, n, "TAP OR DRAG", pos.x, pos.y, s.viewport.to_screen_scale(3.0), blood2d.math.Color.from_hex(0xCBD5E1, 1.0))
         n.to_u32()
     }
 }

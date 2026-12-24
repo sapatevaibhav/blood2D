@@ -104,12 +104,12 @@ Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, 
 
 | Module | Contents |
 | --- | --- |
-| `blood2d/math` | `Vec2`, `Rect`, `Color` (with `from_hex` / `with_alpha`), scalar helpers |
+| `blood2d/math` | `Vec2`, `Rect`, `Color`, `Viewport` (`Contain`/`Cover`/`Stretch`), `SafeInsets`, `Camera2D` (pan/zoom/bounds/shake), scalar helpers |
 | `blood2d/collision` | AABB, `Circle`, and rect–circle overlap checks |
 | `blood2d/input` | Android `MotionEvent` decoding + 4-pointer `TouchTracker` (`Down`/`Move`/`Up`/`Cancel`) |
 | `blood2d/scene` | `SceneKind` lifecycle enum (`Menu`, `Playing`, `Paused`, `GameOver`) |
-| `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v7) |
-| `blood2d/graphics` | `@repr(C)` `DrawCmd` sprite/quad batcher, strip UVs, built-in 5×7 HUD (`draw_text`, `draw_u32`), and atlas-backed `BitmapFont` (ASCII grid, `\n`, drop shadows) |
+| `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v8) |
+| `blood2d/graphics` | `@repr(C)` `DrawCmd` (`68` B with rotation/pivot), strip UVs, 5×7 HUD, `BitmapFont`, `CMD_SDF`, word wrap/alignment & button hit-testing |
 | `blood2d/animation` | `LoopMode` (`Forward`, `Reverse`, `PingPong`) and `Clip.sample()` |
 | `blood2d/audio` | One-shot `SFX_*` event bitmask (`trigger`, `has`, `drain`) |
 | `blood2d/assets` | Image sniffer, pure-Blood Aseprite parser with zlib decompression, `ShelfPacker` atlas builder (`blit_rgba_into`), and 64-entry `AssetTable` with atlas UV sub-rects (`frame_uv`) |
@@ -155,19 +155,8 @@ This project is actively **work in progress**. Known gaps today:
 - Android `arm64-v8a` only (API 28+); no iOS, desktop, or x86_64 emulator ABI yet.
 - Tested on two physical Qualcomm Adreno devices (**OnePlus CPH2793 / Adreno 825 / Android 16** and **vivo V2247 / Adreno 610 / Android 15**); non-Adreno GPUs (Mali, PowerVR, Xclipse) are not tested yet. Active `VK_LAYER_KHRONOS_validation` runs (`blood2d validate`) pass with zero errors/warnings on Adreno 825.
 - Packed sprite atlas supports up to `64` named assets (`AssetTable`) in a single power-of-two page up to `2048×2048`; larger images spill onto standalone GPU slots `2..31`.
-- No Gradle Wrapper (`gradlew`) committed yet (`tools/blood2d` uses cached Gradle `8.x` or system `gradle`).
+- Gradle wrapper (`runtime/android/gradlew`, Gradle `8.14.5`) is committed (`blood2d` prefers it over cached/system Gradle).
 - Blood itself is pre-alpha (`v0.0.22`) with breaking changes expected before `1.0`.
-
-### Next on the roadmap
-- [x] Named asset registry (`assets.find("hero.aseprite")`) & per-asset Aseprite clip timing
-- [x] Multi-touch `Down`/`Move`/`Up`/`Cancel` forwarding & pure-Blood `TouchTracker`
-- [x] Pure-Blood 5×7 bitmap text & numeric HUD primitives (`draw_text`, `draw_u32`)
-- [x] Full playable sample game (`examples/gem-catcher`: 3 Aseprite assets, collision, scoring, scenes, SFX, multi-touch)
-- [x] Shelf-packed sprite atlas & per-asset UV sub-rects (ABI v7, 64 named assets)
-- [x] Vulkan GPU timestamp queries (`vkGpuMs`) & opportunistic debug validation-layer hook
-- [x] Custom atlas-backed `BitmapFont` rendering (`blood2d/graphics/font.blood`)
-- [x] SDF text & active `VK_LAYER_KHRONOS_validation` run
-- [ ] Non-Adreno device benchmarks & release-mode APK profiling
 
 ## Contributing & License
 

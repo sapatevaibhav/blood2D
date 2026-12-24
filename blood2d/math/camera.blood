@@ -1,0 +1,297 @@
+namespace blood2d.math
+
+/// How a fixed virtual resolution maps onto a physical Android surface.
+@derive(Copy, Eq)
+pub enum FitMode {
+    /// Fits the entire virtual canvas inside the screen (letterbox/pillarbox bars if needed).
+    Contain
+    /// Fills the entire screen while preserving aspect ratio (crops overhanging edges).
+    Cover
+    /// Stretches virtual width/height independently to fill the entire screen.
+    Stretch
+}
+
+/// Raw physical pixel insets forwarded from Android `WindowInsets` (`systemBars | displayCutout`).
+@repr(C) @derive(Copy)
+pub struct SafeInsets {
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub right: f32 = 0.0
+    pub bottom: f32 = 0.0
+}
+
+/// Maps between a game's virtual design canvas and physical screen pixels across any aspect ratio.
+@repr(C) @derive(Copy)
+pub struct Viewport {
+    pub screen_w: f32 = 0.0
+    pub screen_h: f32 = 0.0
+    pub virtual_w: f32 = 540.0
+    pub virtual_h: f32 = 960.0
+    pub scale_x: f32 = 1.0
+    pub scale_y: f32 = 1.0
+    pub offset_x: f32 = 0.0
+    pub offset_y: f32 = 0.0
+    pub safe: SafeInsets = SafeInsets {}
+}
+
+pub fn Viewport.new(
+    screen_w: f32,
+    screen_h: f32,
+    virtual_w: f32,
+    virtual_h: f32,
+    fit: FitMode,
+) -> Viewport {
+    let sw = max_f32(1.0, screen_w)
+    let sh = max_f32(1.0, screen_h)
+    let vw = max_f32(1.0, virtual_w)
+    let vh = max_f32(1.0, virtual_h)
+    let raw_sx = sw / vw
+    let raw_sy = sh / vh
+
+    let sx: f32 = raw_sx
+    let sy: f32 = raw_sy
+    match fit {
+        .Contain => {
+            let s = min_f32(raw_sx, raw_sy)
+            sx = s
+            sy = s
+        },
+        .Cover => {
+            let s = max_f32(raw_sx, raw_sy)
+            sx = s
+            sy = s
+        },
+        .Stretch => {},
+    }
+
+    Viewport {
+        screen_w: sw,
+        screen_h: sh,
+        virtual_w: vw,
+        virtual_h: vh,
+        scale_x: sx,
+        scale_y: sy,
+        offset_x: (sw - vw * sx) * 0.5,
+        offset_y: (sh - vh * sy) * 0.5,
+        safe: SafeInsets {},
+    }
+}
+
+pub fn Viewport.with_safe_insets(vp: Viewport, safe: SafeInsets) -> Viewport {
+    Viewport { safe, ..vp }
+}
+
+/// Uniform scale factor from virtual units to physical pixels (safe for text and icons).
+pub fn Viewport.dpi_scale(vp: Viewport) -> f32 {
+    min_f32(vp.scale_x, vp.scale_y)
+}
+
+pub fn Viewport.screen_to_virtual(vp: Viewport, sx: f32, sy: f32) -> Vec2 {
+    let inv_x = if vp.scale_x > 0.0 { 1.0 / vp.scale_x } else { 1.0 }
+    let inv_y = if vp.scale_y > 0.0 { 1.0 / vp.scale_y } else { 1.0 }
+    Vec2.new((sx - vp.offset_x) * inv_x, (sy - vp.offset_y) * inv_y)
+}
+
+pub fn Viewport.virtual_to_screen(vp: Viewport, vx: f32, vy: f32) -> Vec2 {
+    Vec2.new(vp.offset_x + vx * vp.scale_x, vp.offset_y + vy * vp.scale_y)
+}
+
+pub fn Viewport.to_screen_rect(vp: Viewport, r: Rect) -> Rect {
+    Rect.new(
+        vp.offset_x + r.x * vp.scale_x,
+        vp.offset_y + r.y * vp.scale_y,
+        r.w * vp.scale_x,
+        r.h * vp.scale_y,
+    )
+}
+
+pub fn Viewport.to_screen_scale(vp: Viewport, virtual_scale: f32) -> f32 {
+    virtual_scale * vp.dpi_scale()
+}
+
+/// Visible portion of virtual space currently mapped onto the physical screen.
+pub fn Viewport.visible_rect(vp: Viewport) -> Rect {
+    let tl = vp.screen_to_virtual(0.0, 0.0)
+    let br = vp.screen_to_virtual(vp.screen_w, vp.screen_h)
+    Rect.new(tl.x, tl.y, br.x - tl.x, br.y - tl.y)
+}
+
+/// Safe interactive rectangle in virtual coordinates (accounts for notches/cutouts/system bars
+/// and letterbox margins, clamped inside `[0..virtual_w] x [0..virtual_h]`).
+pub fn Viewport.safe_rect(vp: Viewport) -> Rect {
+    let min_v = vp.screen_to_virtual(max_f32(0.0, vp.safe.left), max_f32(0.0, vp.safe.top))
+    let max_v = vp.screen_to_virtual(
+        vp.screen_w - max_f32(0.0, vp.safe.right),
+        vp.screen_h - max_f32(0.0, vp.safe.bottom),
+    )
+    let x0 = clamp_f32(min_v.x, 0.0, vp.virtual_w)
+    let y0 = clamp_f32(min_v.y, 0.0, vp.virtual_h)
+    let x1 = clamp_f32(max_v.x, x0, vp.virtual_w)
+    let y1 = clamp_f32(max_v.y, y0, vp.virtual_h)
+    Rect.new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// 2D camera centered at `(x, y)` in world coordinates with zoom and deterministic shake.
+@repr(C) @derive(Copy)
+pub struct Camera2D {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub zoom: f32 = 1.0
+    pub shake_x: f32 = 0.0
+    pub shake_y: f32 = 0.0
+    pub shake_time: f32 = 0.0
+    pub shake_mag: f32 = 0.0
+    pub shake_duration: f32 = 0.0
+}
+
+pub fn Camera2D.new(x: f32, y: f32, zoom: f32) -> Camera2D {
+    Camera2D {
+        x,
+        y,
+        zoom: max_f32(0.01, zoom),
+        shake_x: 0.0,
+        shake_y: 0.0,
+        shake_time: 0.0,
+        shake_mag: 0.0,
+        shake_duration: 0.0,
+    }
+}
+
+pub fn Camera2D.centered_on(vp: Viewport) -> Camera2D {
+    Camera2D.new(vp.virtual_w * 0.5, vp.virtual_h * 0.5, 1.0)
+}
+
+pub fn Camera2D.set_zoom(mut cam: Camera2D, zoom: f32) {
+    cam.zoom = max_f32(0.01, zoom)
+}
+
+pub fn Camera2D.shake(mut cam: Camera2D, magnitude: f32, duration_s: f32) {
+    if duration_s <= 0.0 || magnitude <= 0.0 {
+        return
+    }
+    cam.shake_mag = max_f32(cam.shake_mag, magnitude)
+    cam.shake_duration = max_f32(cam.shake_duration, duration_s)
+    cam.shake_time = max_f32(cam.shake_time, duration_s)
+}
+
+@overflow(wrap)
+priv fn cam_hash(seed: u32) -> u32 {
+    let x = seed * 747796405u32 + 2891336453u32
+    let w = ((x >> ((x >> 28u32) + 4u32)) ^ x) * 277803737u32
+    (w >> 22u32) ^ w
+}
+
+/// Advances deterministic decaying camera shake (pass `tick_count` as `seed`).
+pub fn Camera2D.step_shake(mut cam: Camera2D, dt: f32, seed: u32) {
+    if cam.shake_time <= 0.0 || cam.shake_duration <= 0.0 {
+        cam.shake_x = 0.0
+        cam.shake_y = 0.0
+        cam.shake_time = 0.0
+        cam.shake_mag = 0.0
+        return
+    }
+    cam.shake_time = max_f32(0.0, cam.shake_time - max_f32(0.0, dt))
+    if cam.shake_time <= 0.0 {
+        cam.shake_x = 0.0
+        cam.shake_y = 0.0
+        cam.shake_mag = 0.0
+        return
+    }
+    let falloff = cam.shake_time / cam.shake_duration
+    let rx = ((cam_hash(seed * 2u32 + 1u32) & 0xFFFFu32).to_f32() / 32767.5) - 1.0
+    let ry = ((cam_hash(seed * 2u32 + 2u32) & 0xFFFFu32).to_f32() / 32767.5) - 1.0
+    cam.shake_x = rx * cam.shake_mag * falloff
+    cam.shake_y = ry * cam.shake_mag * falloff
+}
+
+/// Keeps the camera's visible virtual rectangle inside `bounds` (centers if world is smaller).
+pub fn Camera2D.clamp_to_bounds(mut cam: Camera2D, bounds: Rect, vp: Viewport) {
+    let z = max_f32(0.01, cam.zoom)
+    let half_w = (vp.virtual_w * 0.5) / z
+    let half_h = (vp.virtual_h * 0.5) / z
+    if bounds.w <= half_w * 2.0 {
+        cam.x = bounds.x + bounds.w * 0.5
+    } else {
+        cam.x = clamp_f32(cam.x, bounds.x + half_w, bounds.x + bounds.w - half_w)
+    }
+    if bounds.h <= half_h * 2.0 {
+        cam.y = bounds.y + bounds.h * 0.5
+    } else {
+        cam.y = clamp_f32(cam.y, bounds.y + half_h, bounds.y + bounds.h - half_h)
+    }
+}
+
+pub fn Camera2D.world_to_virtual(cam: Camera2D, vp: Viewport, wx: f32, wy: f32) -> Vec2 {
+    let z = max_f32(0.01, cam.zoom)
+    let cx = cam.x + cam.shake_x
+    let cy = cam.y + cam.shake_y
+    Vec2.new(
+        (wx - cx) * z + vp.virtual_w * 0.5,
+        (wy - cy) * z + vp.virtual_h * 0.5,
+    )
+}
+
+pub fn Camera2D.virtual_to_world(cam: Camera2D, vp: Viewport, vx: f32, vy: f32) -> Vec2 {
+    let z = max_f32(0.01, cam.zoom)
+    let cx = cam.x + cam.shake_x
+    let cy = cam.y + cam.shake_y
+    Vec2.new(
+        (vx - vp.virtual_w * 0.5) / z + cx,
+        (vy - vp.virtual_h * 0.5) / z + cy,
+    )
+}
+
+pub fn Camera2D.world_to_screen(cam: Camera2D, vp: Viewport, wx: f32, wy: f32) -> Vec2 {
+    let v = cam.world_to_virtual(vp, wx, wy)
+    vp.virtual_to_screen(v.x, v.y)
+}
+
+pub fn Camera2D.screen_to_world(cam: Camera2D, vp: Viewport, sx: f32, sy: f32) -> Vec2 {
+    let v = vp.screen_to_virtual(sx, sy)
+    cam.virtual_to_world(vp, v.x, v.y)
+}
+
+pub fn Camera2D.world_rect_to_screen(cam: Camera2D, vp: Viewport, r: Rect) -> Rect {
+    let tl = cam.world_to_virtual(vp, r.x, r.y)
+    let z = max_f32(0.01, cam.zoom)
+    vp.to_screen_rect(Rect.new(tl.x, tl.y, r.w * z, r.h * z))
+}
+
+test "viewport fit modes, safe insets, and coordinate transforms round-trip" {
+    // 1080x2400 phone with 540x960 virtual canvas: Contain scale=2.0, offset=(0, 240).
+    let vp = Viewport.new(1080.0, 2400.0, 540.0, 960.0, .Contain)
+    assert abs_f32(vp.scale_x - 2.0) < 0.001
+    assert abs_f32(vp.offset_x - 0.0) < 0.001
+    assert abs_f32(vp.offset_y - 240.0) < 0.001
+
+    let sv = vp.screen_to_virtual(540.0, 1200.0)
+    assert abs_f32(sv.x - 270.0) < 0.01 && abs_f32(sv.y - 480.0) < 0.01
+    let back = vp.virtual_to_screen(sv.x, sv.y)
+    assert abs_f32(back.x - 540.0) < 0.01 && abs_f32(back.y - 1200.0) < 0.01
+
+    // Cover fills vertically: scale=2.5, offset_x=(1080 - 1350)/2 = -135.
+    let cov = Viewport.new(1080.0, 2400.0, 540.0, 960.0, .Cover)
+    assert abs_f32(cov.scale_x - 2.5) < 0.001
+    assert abs_f32(cov.offset_x - (-135.0)) < 0.001
+
+    // Safe insets inside Contain letterbox: top=300px eats 30 virtual units past the 240px top bar.
+    let safe_vp = vp.with_safe_insets(SafeInsets { left: 0.0, top: 300.0, right: 0.0, bottom: 120.0 })
+    let sr = safe_vp.safe_rect()
+    assert abs_f32(sr.y - 30.0) < 0.01
+    assert abs_f32(sr.bottom() - 960.0) < 0.01
+
+    // Camera pan + zoom round-trip.
+    let cam = Camera2D.new(100.0, 200.0, 2.0)
+    let scr = cam.world_to_screen(vp, 150.0, 250.0)
+    let wrl = cam.screen_to_world(vp, scr.x, scr.y)
+    assert abs_f32(wrl.x - 150.0) < 0.05 && abs_f32(wrl.y - 250.0) < 0.05
+
+    cam.clamp_to_bounds(Rect.new(0.0, 0.0, 400.0, 800.0), vp)
+    assert cam.x == 135.0 && cam.y == 240.0
+
+    cam.shake(12.0, 0.5)
+    cam.step_shake(0.1, 7u32)
+    assert cam.shake_time > 0.0 && (cam.shake_x != 0.0 || cam.shake_y != 0.0)
+    cam.step_shake(1.0, 8u32)
+    assert cam.shake_x == 0.0 && cam.shake_y == 0.0
+}

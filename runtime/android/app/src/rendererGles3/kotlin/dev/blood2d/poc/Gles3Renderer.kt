@@ -7,6 +7,8 @@ import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Batched OpenGL ES 3.0 sprite and quad renderer.
@@ -154,8 +156,8 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             val base = i * DrawBatch.FLOATS_PER_CMD
             val x0 = f[base + 0]
             val y0 = f[base + 1]
-            val x1 = x0 + f[base + 2]
-            val y1 = y0 + f[base + 3]
+            val w = f[base + 2]
+            val h = f[base + 3]
             val u0 = f[base + 4]
             val v0 = f[base + 5]
             val u1 = f[base + 6]
@@ -164,14 +166,46 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             val g = f[base + 9]
             val b = f[base + 10]
             val a = f[base + 11]
+            val rot = f[base + 12]
 
-            out = putVert(out, x0, y0, u0, v0, r, g, b, a)
-            out = putVert(out, x1, y0, u1, v0, r, g, b, a)
-            out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+            if (rot == 0f) {
+                val x1 = x0 + w
+                val y1 = y0 + h
+                out = putVert(out, x0, y0, u0, v0, r, g, b, a)
+                out = putVert(out, x1, y0, u1, v0, r, g, b, a)
+                out = putVert(out, x0, y1, u0, v1, r, g, b, a)
 
-            out = putVert(out, x1, y0, u1, v0, r, g, b, a)
-            out = putVert(out, x1, y1, u1, v1, r, g, b, a)
-            out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+                out = putVert(out, x1, y0, u1, v0, r, g, b, a)
+                out = putVert(out, x1, y1, u1, v1, r, g, b, a)
+                out = putVert(out, x0, y1, u0, v1, r, g, b, a)
+            } else {
+                val px = f[base + 13]
+                val py = f[base + 14]
+                val cx = x0 + w * px
+                val cy = y0 + h * py
+                val lx0 = -w * px
+                val lx1 = lx0 + w
+                val ly0 = -h * py
+                val ly1 = ly0 + h
+                val cs = cos(rot)
+                val sn = sin(rot)
+                val tlx = cx + lx0 * cs - ly0 * sn
+                val tly = cy + lx0 * sn + ly0 * cs
+                val trx = cx + lx1 * cs - ly0 * sn
+                val tryY = cy + lx1 * sn + ly0 * cs
+                val blx = cx + lx0 * cs - ly1 * sn
+                val bly = cy + lx0 * sn + ly1 * cs
+                val brx = cx + lx1 * cs - ly1 * sn
+                val bry = cy + lx1 * sn + ly1 * cs
+
+                out = putVert(out, tlx, tly, u0, v0, r, g, b, a)
+                out = putVert(out, trx, tryY, u1, v0, r, g, b, a)
+                out = putVert(out, blx, bly, u0, v1, r, g, b, a)
+
+                out = putVert(out, trx, tryY, u1, v0, r, g, b, a)
+                out = putVert(out, brx, bry, u1, v1, r, g, b, a)
+                out = putVert(out, blx, bly, u0, v1, r, g, b, a)
+            }
         }
 
         vertexBuffer.position(0)

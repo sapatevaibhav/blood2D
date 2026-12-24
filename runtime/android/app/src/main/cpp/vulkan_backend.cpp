@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +24,7 @@ constexpr const char* kTag = "Blood2DVK";
 constexpr uint32_t kMaxCommands = 2048;
 constexpr uint32_t kVertsPerQuad = 6;
 constexpr uint32_t kFloatsPerVert = 8; // x, y, u, v, r, g, b, a
-constexpr uint32_t kFloatsPerCmd = 12;
+constexpr uint32_t kFloatsPerCmd = 15; // x, y, w, h, u0, v0, u1, v1, r, g, b, a, rotation, pivot_x, pivot_y
 constexpr uint32_t kIntsPerCmd = 2;
 constexpr uint32_t kFramesInFlight = 2;
 constexpr uint32_t kMaxTextureSlots = 32;
@@ -1016,15 +1017,36 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     uint32_t out = 0;
     for (uint32_t i = 0; i < n; ++i) {
         const uint32_t b = i * kFloatsPerCmd;
-        const float x0 = f[b + 0], y0 = f[b + 1], x1 = x0 + f[b + 2], y1 = y0 + f[b + 3];
+        const float x0 = f[b + 0], y0 = f[b + 1], w = f[b + 2], h = f[b + 3];
         const float u0 = f[b + 4], v0 = f[b + 5], u1 = f[b + 6], v1 = f[b + 7];
         const float r = f[b + 8], g = f[b + 9], bl = f[b + 10], a = f[b + 11];
-        put_vert(dst, out, x0, y0, u0, v0, r, g, bl, a); out += kFloatsPerVert;
-        put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-        put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
-        put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
-        put_vert(dst, out, x1, y1, u1, v1, r, g, bl, a); out += kFloatsPerVert;
-        put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+        const float rot = f[b + 12];
+        if (rot == 0.0f) {
+            const float x1 = x0 + w, y1 = y0 + h;
+            put_vert(dst, out, x0, y0, u0, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y0, u1, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x1, y1, u1, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, x0, y1, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+        } else {
+            const float px = f[b + 13], py = f[b + 14];
+            const float cx = x0 + w * px;
+            const float cy = y0 + h * py;
+            const float lx0 = -w * px, lx1 = lx0 + w;
+            const float ly0 = -h * py, ly1 = ly0 + h;
+            const float cs = cosf(rot), sn = sinf(rot);
+            const float tlx = cx + lx0 * cs - ly0 * sn, tly = cy + lx0 * sn + ly0 * cs;
+            const float trx = cx + lx1 * cs - ly0 * sn, try_ = cy + lx1 * sn + ly0 * cs;
+            const float blx = cx + lx0 * cs - ly1 * sn, bly = cy + lx0 * sn + ly1 * cs;
+            const float brx = cx + lx1 * cs - ly1 * sn, bry = cy + lx1 * sn + ly1 * cs;
+            put_vert(dst, out, tlx, tly, u0, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, trx, try_, u1, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, blx, bly, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, trx, try_, u1, v0, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, brx, bry, u1, v1, r, g, bl, a); out += kFloatsPerVert;
+            put_vert(dst, out, blx, bly, u0, v1, r, g, bl, a); out += kFloatsPerVert;
+        }
     }
 
     VkCommandBuffer cb = g_vk.cmd_bufs[fidx];

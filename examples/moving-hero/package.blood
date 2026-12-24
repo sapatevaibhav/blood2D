@@ -9,6 +9,7 @@ Package {
             "game_init",
             "game_update",
             "game_touch",
+            "game_set_safe_insets",
             "game_snapshot",
             "game_render_commands",
             "game_set_stress_count",

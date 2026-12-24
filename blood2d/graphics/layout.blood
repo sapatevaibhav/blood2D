@@ -1,0 +1,173 @@
+namespace blood2d.graphics
+
+/// Horizontal text alignment inside a bounding box.
+@derive(Copy, Eq)
+pub enum TextAlign {
+    Left
+    Center
+    Right
+}
+
+/// Immediate-mode hit test: returns true if any active pointer is inside `rect` (virtual coords).
+pub fn hit_button(rect: blood2d.math.Rect, touches: blood2d.input.TouchTracker) -> bool {
+    for i in 0..blood2d.input.MAX_POINTERS {
+        let p = touches.pointers[i]
+        if p.active != 0 && blood2d.collision.rect_contains(rect, blood2d.math.Vec2.new(p.x, p.y)) {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns true if a fresh `Down` event landed inside `rect` (virtual/UI coordinates).
+pub fn button_pressed(rect: blood2d.math.Rect, action: i32, vx: f32, vy: f32) -> bool {
+    (blood2d.input.touch_action_from_raw(action) is .Down)
+        && blood2d.collision.rect_contains(rect, blood2d.math.Vec2.new(vx, vy))
+}
+
+priv fn aligned_x(bounds: blood2d.math.Rect, line_w: f32, align: TextAlign) -> f32 {
+    match align {
+        .Left => bounds.x,
+        .Center => bounds.x + (bounds.w - line_w) * 0.5,
+        .Right => bounds.x + bounds.w - line_w,
+    }
+}
+
+/// Word-wraps and aligns `text` inside `bounds` using the built-in 5x7 bitmap font.
+pub fn draw_text_wrapped(
+    mut out: [DrawCmd],
+    count: u64,
+    text: [u8],
+    bounds: blood2d.math.Rect,
+    scale: f32,
+    align: TextAlign,
+    line_gap: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    if scale <= 0.0 || text.len() == 0 || bounds.w <= 0.0 {
+        return count
+    }
+    let n = count
+    let y = bounds.y
+    let line_h = text_height(scale) + line_gap * scale
+    let max_chars_f = (bounds.w + scale) / (6.0 * scale)
+    let max_chars: u64 = if max_chars_f < 1.0 { 1u64 } else { max_chars_f.to_u64() }
+
+    let start: u64 = 0
+    while start < text.len() {
+        while start < text.len() && text[start] == 32u8 {
+            start += 1
+        }
+        if start >= text.len() {
+            break
+        }
+        let end = start
+        let last_space = start
+        let has_space = false
+        while end < text.len() && text[end] != 10u8 && (end - start) < max_chars {
+            if text[end] == 32u8 {
+                last_space = end
+                has_space = true
+            }
+            end += 1
+        }
+        if end < text.len() && text[end] != 10u8 && text[end] != 32u8 && has_space {
+            end = last_space
+        }
+        let trim_end = end
+        while trim_end > start && text[trim_end - 1] == 32u8 {
+            trim_end -= 1
+        }
+        let slice = text[start..trim_end]
+        let lw = measure_text_width(slice, scale)
+        n = draw_text(mut out, n, slice, aligned_x(bounds, lw, align), y, scale, color)
+        y += line_h
+        start = end
+        if start < text.len() && text[start] == 10u8 {
+            start += 1
+        }
+    }
+    n
+}
+
+/// Word-wraps and aligns `text` inside `bounds` using a texture-backed `BitmapFont` (or SDF font).
+pub fn BitmapFont.draw_wrapped(
+    f: BitmapFont,
+    mut out: [DrawCmd],
+    count: u64,
+    text: [u8],
+    bounds: blood2d.math.Rect,
+    scale: f32,
+    align: TextAlign,
+    color: blood2d.math.Color,
+) -> u64 {
+    if !f.valid() || scale <= 0.0 || text.len() == 0 || bounds.w <= 0.0 {
+        return count
+    }
+    let n = count
+    let y = bounds.y
+    let adv = f.advance * scale
+    let line_h = (f.cell_h + f.line_gap) * scale
+    let max_chars_f = bounds.w / adv
+    let max_chars: u64 = if max_chars_f < 1.0 { 1u64 } else { max_chars_f.to_u64() }
+
+    let start: u64 = 0
+    while start < text.len() {
+        while start < text.len() && text[start] == 32u8 {
+            start += 1
+        }
+        if start >= text.len() {
+            break
+        }
+        let end = start
+        let last_space = start
+        let has_space = false
+        while end < text.len() && text[end] != 10u8 && (end - start) < max_chars {
+            if text[end] == 32u8 {
+                last_space = end
+                has_space = true
+            }
+            end += 1
+        }
+        if end < text.len() && text[end] != 10u8 && text[end] != 32u8 && has_space {
+            end = last_space
+        }
+        let trim_end = end
+        while trim_end > start && text[trim_end - 1] == 32u8 {
+            trim_end -= 1
+        }
+        let slice = text[start..trim_end]
+        let lw = f.measure_width(slice, scale)
+        n = f.draw(mut out, n, slice, aligned_x(bounds, lw, align), y, scale, color)
+        y += line_h
+        start = end
+        if start < text.len() && text[start] == 10u8 {
+            start += 1
+        }
+    }
+    n
+}
+
+test "wrapped text aligns lines and immediate-mode button hit testing works" {
+    let cmds: [DrawCmd; 128] = [DrawCmd {}; 128]
+    let entry = blood2d.assets.AssetEntry { slot: 1, width: 128, height: 96, frame_count: 1 }
+    let font = BitmapFont.ascii_grid(entry, 16, 6)
+    let box = blood2d.math.Rect.new(20.0, 40.0, 64.0, 200.0)
+    // "HI THERE" wraps into 2 lines inside 64px at advance 8 * scale 1.5 = 12px (5 chars/line).
+    let n = font.draw_wrapped(mut cmds, 0, "HI THERE", box, 1.5, .Center, blood2d.math.Color.white())
+    assert n == 7
+    assert cmds[0].y == 40.0
+    assert cmds[2].y > 40.0
+    assert cmds[0].x > box.x
+
+    let btn = blood2d.math.Rect.new(100.0, 200.0, 120.0, 60.0)
+    assert button_pressed(btn, 0, 150.0, 230.0)
+    assert !button_pressed(btn, 2, 150.0, 230.0)
+    assert !button_pressed(btn, 0, 10.0, 10.0)
+
+    let tr = blood2d.input.TouchTracker {}
+    tr.apply(0, 1, 150.0, 230.0)
+    assert hit_button(btn, tr)
+    tr.apply(1, 1, 150.0, 230.0)
+    assert !hit_button(btn, tr)
+}

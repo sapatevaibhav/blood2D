@@ -3,6 +3,7 @@ package dev.blood2d.poc
 import android.content.Context
 import android.content.res.AssetManager
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -12,6 +13,7 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.WindowInsets
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,6 +57,11 @@ class SurfaceHost(
     private var vkSurfaceActive = false
     private var surfaceWidth = 0
     private var surfaceHeight = 0
+    @Volatile private var safeLeft = 0f
+    @Volatile private var safeTop = 0f
+    @Volatile private var safeRight = 0f
+    @Volatile private var safeBottom = 0f
+    @Volatile private var safeInsetsDirty = false
     private var lastFrameNanos = 0L
     private var surfaceCount = 0
     private var assetLabel = "loading..."
@@ -75,7 +82,28 @@ class SurfaceHost(
         }
     }
 
-    val view: View = if (useVulkan) buildVulkanView(context) else buildGlesView(context)
+    val view: View = (if (useVulkan) buildVulkanView(context) else buildGlesView(context)).also { v ->
+        v.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val r = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                safeLeft = r.left.toFloat()
+                safeTop = r.top.toFloat()
+                safeRight = r.right.toFloat()
+                safeBottom = r.bottom.toFloat()
+            } else {
+                @Suppress("DEPRECATION")
+                safeLeft = insets.systemWindowInsetLeft.toFloat()
+                @Suppress("DEPRECATION")
+                safeTop = insets.systemWindowInsetTop.toFloat()
+                @Suppress("DEPRECATION")
+                safeRight = insets.systemWindowInsetRight.toFloat()
+                @Suppress("DEPRECATION")
+                safeBottom = insets.systemWindowInsetBottom.toFloat()
+            }
+            safeInsetsDirty = true
+            insets
+        }
+    }
 
     fun resume() {
         audio.resume()
@@ -177,6 +205,7 @@ class SurfaceHost(
                         surfaceHeight = h
                         BloodBridge.nativeSetStressCount(stressSprites)
                         BloodBridge.nativeInit(w, h)
+                        pushSafeInsets()
                         BloodBridge.nativeResume()
                         lastFrameNanos = 0L
                         vkSurfaceActive = true
@@ -191,6 +220,7 @@ class SurfaceHost(
                         surfaceHeight = height
                         renderer.onSurfaceChanged(width, height)
                         BloodBridge.nativeInit(width, height)
+                        pushSafeInsets()
                         Log.i(TAG, "onSurfaceChanged ${width}x${height} backend=${renderer.backendName}")
                     }
                 }
@@ -226,6 +256,7 @@ class SurfaceHost(
         surfaceHeight = height
         val rc = BloodBridge.nativeInit(width, height)
         if (rc != 0) throw IllegalStateException("game_init($width, $height) failed with rc=$rc")
+        pushSafeInsets()
         renderer.onSurfaceChanged(width, height)
         Log.i(TAG, "onSurfaceChanged ${width}x${height} -> game_init rc=$rc")
     }
@@ -239,6 +270,9 @@ class SurfaceHost(
         lastFrameNanos = nowNanos
 
         val submitStart = System.nanoTime()
+        if (safeInsetsDirty) {
+            pushSafeInsets()
+        }
         while (true) {
             val t = pendingTouches.poll() ?: break
             BloodBridge.nativeTouch(t.action, t.pointerId, t.x, t.y)
@@ -293,6 +327,11 @@ class SurfaceHost(
                 pendingTouches.add(PendingTouch(MotionEvent.ACTION_CANCEL, -1, 0f, 0f, now))
             }
         }
+    }
+
+    private fun pushSafeInsets() {
+        safeInsetsDirty = false
+        BloodBridge.nativeSetSafeInsets(safeLeft, safeTop, safeRight, safeBottom)
     }
 
     private fun checkAbi() {
