@@ -5,21 +5,20 @@
   </picture>
 </h1>
 
-<p align="center"><b>Android-first, code-first 2D game framework written in Blood.</b></p>
+<p align="center"><b>Code-first 2D game framework written in Blood.</b></p>
 
 <p align="center">
-
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C4122F?style=flat&labelColor=16090C" alt="MIT license"></a>
   <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.22-C4122F?style=flat&labelColor=16090C" alt="Blood 0.0.22"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Android-API_28%2B_arm64-C4122F?style=flat&labelColor=16090C" alt="Android API 28+ arm64"></a>
   <a href="docs/vulkan-evaluation.md"><img src="https://img.shields.io/badge/renderer-Vulkan_%2F_GLES_3.0-C4122F?style=flat&labelColor=16090C" alt="Vulkan and GLES 3.0"></a>
 </p>
 
-[Blood](https://blood-lang.org) is a compiled systems programming language by [Anomaly](https://github.com/anomalyco/blood). **Blood2D** lets you write native Android 2D games in Blood — game logic, physics, animation clips, and `.aseprite` decoding all run inside a compiled `arm64-v8a` shared library with a thin Kotlin/C++ host for Vulkan (or GLES 3.0) rendering and low-latency `AAudio` sound.
+Write native Android 2D games in [Blood](https://blood-lang.org) — logic, animation clips, physics, saves, and `.aseprite` decoding compile to an `arm64-v8a` shared library paired with a thin Kotlin/C++ host for **Vulkan / GLES 3.0** rendering and low-latency **AAudio** sound.
 
-No visual editor, no JavaScript runtime, no WebView, no third-party game engine wrapper.
+No visual editor, no JS runtime, no WebView, no third-party engine wrapper.
 
-> **Independent project:** Blood2D is not affiliated with Anomaly. Both Blood (`v0.0.22`) and Blood2D are early pre-alpha — expect breaking changes before `1.0`.
+> **Independent, pre-alpha project:** Not affiliated with Anomaly. Both Blood (`v0.0.22`) and Blood2D may change before `1.0`.
 
 <p align="center">
   <img src="assets/hero-demo.svg" width="840" alt="Aseprite sprites decoded in Blood: hero.aseprite (16x16, 2 frames, 150ms), basket.aseprite (16x16, 2 frames, 180ms), gem.aseprite (16x16, 2 frames, 160ms), and hazard.aseprite (16x16, 2 frames, 120ms).">
@@ -30,142 +29,142 @@ No visual editor, no JavaScript runtime, no WebView, no third-party game engine 
 <td width="25%" align="center" valign="top">
   <img src="docs/assets/demo-hero-aseprite.png" width="180" alt="Blood2D running hero.aseprite decoded in Blood on Vulkan"><br>
   <b>Native Aseprite</b><br>
-  <code>hero.aseprite</code> zlib-decompressed inside Blood on Android, running at 120 FPS on Vulkan.
+  <code>hero.aseprite</code> running at 120 FPS on Vulkan.
 </td>
 <td width="25%" align="center" valign="top">
   <img src="docs/assets/demo-gem-catcher.png" width="180" alt="Gem Catcher sample game with smooth SDF text, rotated hazard shard, and 3 Aseprite sprites"><br>
-  <b>Playable sample &amp; SDF UI</b><br>
-  <code>gem-catcher</code> with 3 packed Aseprite sprites, rotated hazards, smooth SDF text, and safe-area HUD.
+  <b>SDF UI &amp; audio</b><br>
+  <code>gem-catcher</code> with 3 sprites, SDF text, and music.
 </td>
 <td width="25%" align="center" valign="top">
   <img src="docs/assets/demo-lane-runner.png" width="180" alt="Lane Runner multi-scene sample game with full-screen 3-lane track, progress HUD, and vector icons"><br>
   <b>Multi-scene &amp; saves</b><br>
-  <code>lane-runner</code> with 6 scenes, 3 levels, tagged Aseprite clips, swipes, and persistent best scores.
+  <code>lane-runner</code> with 6 scenes, 3 levels, swipes, and saves.
 </td>
 <td width="25%" align="center" valign="top">
   <img src="docs/assets/demo-stress-1000.png" width="180" alt="1000 animated pixel-art sprites rendered in one batched draw call"><br>
   <b>Batched sprites</b><br>
-  1,000 animated sprites in 1 draw call (<code>0.41–0.95 ms</code> Vulkan CPU record+submit).
+  1,000 sprites in 1 draw call (<code>0.41–0.95 ms</code> CPU submit).
 </td>
 </tr>
 </table>
 
-<p align="center"><sub>Captured on a physical <b>OnePlus CPH2793</b> (Android 16 / SDK 36, Adreno 825, 1272×2772 @ 120 Hz).</sub></p>
+<p align="center"><sub>Captured on a <b>OnePlus CPH2793</b> (Android 16, Adreno 825, 1272×2772 @ 120 Hz).</sub></p>
 
-[Quick start](#quick-start) · [Configuration](#configuration-infojson) · [What you get](#what-you-get) · [Architecture](#architecture) · [Layout](#repository-layout) · [Status & limits](#status--limits) · [Contributing](CONTRIBUTING.md)
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#configuration-infojson">Config</a> ·
+  <a href="#what-you-get">Modules</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="docs/api-reference.md">API Reference</a> ·
+  <a href="#status--limits">Status</a>
+</p>
 
 ## Quick start
 
-Prerequisites: [Blood `0.0.22`](https://github.com/anomalyco/blood/releases) (`~/.blood/bin/blood`), JDK 17+, Android SDK (`platform 36`), NDK `28.2.13676358`, Gradle `8.x`, and an `arm64-v8a` Android device (API 28+).
+**Requires:** [Blood `0.0.22`](https://github.com/anomalyco/blood/releases), JDK 17+, Android SDK (`platform 36`), NDK `28.2.13676358`, and an `arm64-v8a` Android device (API 28+). Gradle `8.14.5` is included via `runtime/android/gradlew`.
 
 ```sh
-# 0. Install the `blood2d` command onto your PATH (symlinks into ~/.local/bin)
-sh tools/install.sh
+sh tools/install.sh                          # Install `blood2d` into ~/.local/bin
+blood2d doctor                               # Check toolchain & connected device
+blood2d check                                # Run Blood unit tests & typecheck
 
-# 1. Check installed toolchain & connected device
-blood2d doctor
-
-# 2. Run Blood unit tests & typecheck across the workspace
-blood2d check
-
-# Build, install, and launch either sample game (default: Vulkan)
-blood2d run examples/moving-hero
+blood2d run examples/lane-runner             # Build, install, and launch (Vulkan)
 blood2d run examples/gem-catcher
-
-# Override backend, build an AAB bundle, or run the 1,000-sprite stress benchmark
-blood2d build examples/moving-hero --renderer gles3
-blood2d build examples/moving-hero --release --aab
 blood2d run examples/moving-hero --sprites 1000
-
-# Run a debug build under the active Khronos validation layer (0 errors required)
-blood2d validate examples/gem-catcher
-blood2d validate examples/moving-hero --sprites 1000
-
-# Final deliverables land at build/outputs/apk/ and build/outputs/aab/ (override with --out <dir>)
-
-# Scaffold a new game (inside a game folder, just run `blood2d run`)
-blood2d init examples/my-game --name "My Game" --renderer vulkan
 ```
+
+Common flags:
+
+```sh
+blood2d init examples/my-game --name "My Game" --renderer vulkan
+blood2d assets examples/my-game              # Pack atlas + manifest.json offline
+blood2d build examples/my-game --renderer gles3
+blood2d build examples/my-game --release --aab
+blood2d validate examples/gem-catcher        # Run with Khronos validation layer
+```
+
+APKs and AABs export to `build/outputs/apk/` and `build/outputs/aab/` (override with `--out <dir>`). See [docs/api-reference.md](docs/api-reference.md) for all flags and signing env vars.
 
 ## Configuration (`info.json`)
 
-- **`package.blood`** is Blood's strict dependency/FFI manifest (`name`, `deps`, `ffi`). It does not allow custom keys.
-- **`info.json`** holds game & Android packaging settings next to `package.blood`:
+- **`package.blood`** — Blood's dependency & FFI manifest (`name`, `deps`, `ffi`).
+- **`info.json`** — game & Android packaging config next to `package.blood`:
 
 ```json
 {
-  "app_name": "Moving Hero",
-  "app_id": "dev.blood2d.movinghero",
-  "version_name": "0.5.0",
-  "version_code": 5,
+  "app_name": "Lane Runner",
+  "app_id": "dev.blood2d.lanerunner",
+  "version_name": "0.1.0",
+  "version_code": 1,
   "orientation": "portrait",
   "renderer": "vulkan",
+  "present_mode": "fifo",
+  "icon": "icon.png",
   "min_sdk": 28,
-  "debug_hud": true
+  "debug_hud": false
 }
 ```
 
-If `app_name` is omitted, it falls back to `package.blood`'s `name`. Setting `"renderer"` to `"vulkan"` (default), `"gles3"`, or `"auto"` compiles **only** the selected backend(s) via Gradle source sets and CMake `-DBLOOD2D_ENABLE_VULKAN`. `"debug_hud"` defaults to `false` (no overlay, and no `Blood2DPerf` logcat spam in release builds); set `"debug_hud": true` to enable the FPS/telemetry overlay.
-
-Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.heif`, `.heic`) inside `assets/` is auto-discovered, shelf-packed into a power-of-two RGBA8 texture atlas on GPU slot `1` (with `1 px` edge extrusion; oversized textures spill to slots `2..31`), and registered by relative path + UV bounds in Blood's 64-entry `AssetTable` so game code looks up sprites by name (`assets.find("hero.aseprite")`) and draws them via `entry.frame_uv(idx)` in a single sprite batch. WAV files under `assets/sfx/` are auto-loaded into `AAudio`.
+- **`renderer`:** `"vulkan"` (default), `"gles3"`, or `"auto"` — compiles only the chosen backend(s).
+- **`present_mode`:** `"mailbox"` (default) or `"fifo"` (lower memory on some GPUs).
+- **`icon`:** Optional PNG relative to your game folder (outside `assets/`).
+- **`debug_hud`:** Defaults to `false` (no overlay, no `Blood2DPerf` logcat in release builds).
+- **`assets/`:** Offline-packed at build time into `manifest.json`, `atlas_*.png` (`nearest` sprites separated from `linear` `*_sdf.png` fonts), `fonts/*.font.json`, and audio slots (`sfx/` SFX, `music/` looping audio).
 
 ## What you get
 
 | Module | Contents |
 | --- | --- |
-| `blood2d/math` | `Vec2`, `Rect`, `Color`, `Viewport` (`Contain`/`Cover`/`Stretch`), `SafeInsets`, `Camera2D` (pan/zoom/bounds/shake), scalar helpers |
+| `blood2d/math` | `Vec2`, `Rect`, `Color`, `Viewport` (`Contain`/`Cover`/`Stretch`), `SafeInsets`, `Camera2D` |
 | `blood2d/collision` | AABB, `Circle`, and rect–circle overlap checks |
-| `blood2d/input` | Android `MotionEvent` decoding + 4-pointer `TouchTracker` (`Down`/`Move`/`Up`/`Cancel`) |
-| `blood2d/scene` | `SceneKind` lifecycle enum (`Menu`, `Playing`, `Paused`, `GameOver`) |
-| `blood2d/core` | Clamped delta-time stepping and `@repr(C)` `FrameSnapshot` (ABI v8) |
-| `blood2d/graphics` | `@repr(C)` `DrawCmd` (`68` B with rotation/pivot), strip UVs, 5×7 HUD, `BitmapFont`, `CMD_SDF`, word wrap/alignment & button hit-testing |
-| `blood2d/animation` | `LoopMode` (`Forward`, `Reverse`, `PingPong`) and `Clip.sample()` |
-| `blood2d/audio` | One-shot `SFX_*` event bitmask (`trigger`, `has`, `drain`) |
-| `blood2d/assets` | Image sniffer, pure-Blood Aseprite parser with zlib decompression, `ShelfPacker` atlas builder (`blit_rgba_into`), and 64-entry `AssetTable` with atlas UV sub-rects (`frame_uv`) |
+| `blood2d/input` | 4-pointer `TouchTracker` + `GestureDetector` (`Tap`, `Drag`, 4-way `Swipe`) |
+| `blood2d/scene` | `SceneStack` (depth `8`), fade `Transition`, and `SceneKind` |
+| `blood2d/core` | Clamped `dt`, `FrameSnapshot` (ABI v11), `Timer`, `Tween`, easing, `SaveStore` (`B2DS`) |
+| `blood2d/graphics` | `DrawCmd` (`72` B: rotation, pivot, flip), scissor clipping, shapes, `BitmapFont`, SDF text, buttons |
+| `blood2d/animation` | `LoopMode`, `Clip`, and `AnimPlayer` (frame events) |
+| `blood2d/audio` | Batched `AudioState`, `12` SFX voices, looping `.wav` music, volume & mute |
+| `blood2d/assets` | Aseprite decoder (zlib + tags), `AssetTable` (`64` assets, `256` frames, `64` tags, `4` fonts) |
 
 ## Architecture
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
-    <img src="assets/architecture.svg" width="760" alt="Blood2D architecture: game written in Blood compiled with blood build --target android-arm64 --emit cdylib --emit-header into a versioned C ABI (generated/game.h), called via a C++17 JNI bridge (-DANDROID_STL=none, blood_last_trap_code) from a thin Kotlin Android host with Vulkan 1.1+ or GLES 3.0 rendering, lock-free NDK AAudio 48 kHz mixing, and asset auto-discovery.">
+    <img src="assets/architecture.svg" width="760" alt="Blood2D architecture diagram: Blood game logic compiled to arm64 cdylib with generated C ABI header, bridged via C++17 JNI to a thin Kotlin host with Vulkan/GLES 3.0 rendering, AAudio mixing, and packed manifest assets.">
   </picture>
 </p>
 
-See [docs/vulkan-evaluation.md](docs/vulkan-evaluation.md) for measured Vulkan vs GLES 3.0 numbers and caveats.
+See [docs/vulkan-evaluation.md](docs/vulkan-evaluation.md) for Vulkan vs GLES 3.0 measurements.
 
 ## Blood2D vs Godot 4.8
 
 <p align="center">
   <a href="docs/benchmark-vs-godot.md">
-    <img src="assets/benchmark-vs-godot.svg" width="840" alt="Blood2D vs Godot 4.8 benchmark: 10.6x smaller APK (2.3 MiB vs 24.7 MiB), 61% less total RAM (101.4 MiB vs 261.1 MiB), 14.9x smaller native heap, 3.2x faster cold start to ready, both locked at 120 FPS. Click for full report.">
+    <img src="assets/benchmark-vs-godot.svg" width="840" alt="Blood2D vs Godot 4.8 benchmark: 10.6x smaller APK, 61% less RAM, 14.9x smaller native heap, 3.2x faster cold start, both at 120 FPS. Click for full report.">
   </a>
 </p>
 
-<p align="center"><sub>Click the chart to open <a href="docs/benchmark-vs-godot.md">docs/benchmark-vs-godot.md</a> (full methodology, raw metrics, and caveats).</sub></p>
+<p align="center"><sub>Click the chart for methodology, raw metrics, and caveats.</sub></p>
 
 ## Repository layout
 
 ```text
-assets/           Project brand icons, wordmark, and architecture SVGs (light & dark)
-blood2d/          FRAMEWORK: Blood SDK package + csrc/game_slot.c
-runtime/android/  FRAMEWORK: Clean Android host template (zero game assets)
-tools/            blood2d CLI & build-blood-android.sh
-docs/             Vulkan evaluation & README screenshots
-examples/         Sample games (moving-hero, gem-catcher)
+assets/           Project logo, icons, and architecture/benchmark SVGs
+blood2d/          Framework SDK in Blood (+ csrc/game_slot.c)
+runtime/android/  Clean Android host template (Kotlin, C++17 JNI, Gradle wrapper)
+tools/            blood2d CLI, offline asset packer, and Android build script
+docs/             API reference, benchmarks, and README screenshots
+examples/         moving-hero, gem-catcher, and lane-runner
 workspace.blood   Pinned Blood 0.0.22 workspace
-idea.md           Specification & roadmap
 ```
 
 ## Status & limits
 
-This project is actively **work in progress**. Known gaps today:
-
-- Android `arm64-v8a` only (API 28+); no iOS, desktop, or x86_64 emulator ABI yet.
-- Tested on three physical devices across **both Qualcomm Adreno and ARM Mali**: **OnePlus CPH2793** (Adreno 825, Android 16, `1272×2772` @ 120 Hz), **vivo V2247** (Adreno 610, Android 15, `1080×2388` @ 60 Hz), and **Redmi Note 8 Pro** (Mali-G76 MC4, Android 11, `1080×2340` @ 60 Hz); PowerVR and Xclipse are not tested yet. Active `VK_LAYER_KHRONOS_validation` runs pass with zero errors/warnings on both Adreno 825 and Mali-G76 MC4.
-- Packed sprite atlas supports up to `64` named assets (`AssetTable`) in a single power-of-two page up to `2048×2048`; larger images spill onto standalone GPU slots `2..31`.
-- Gradle wrapper (`runtime/android/gradlew`, Gradle `8.14.5`) is committed (`blood2d` prefers it over cached/system Gradle).
-- Blood itself is pre-alpha (`v0.0.22`) with breaking changes expected before `1.0`.
+- **Platform:** Android `arm64-v8a` only (API 28+); no iOS, desktop, or `x86_64` emulator ABI.
+- **Tested devices:** **OnePlus CPH2793** (Adreno 825, Android 16, 120 Hz), **vivo V2247** (Adreno 610, Android 15, 60 Hz), and **Redmi Note 8 Pro** (Mali-G76 MC4, Android 11, 60 Hz). Active `VK_LAYER_KHRONOS_validation` passes with **0 errors / 0 warnings** on both Adreno 825 and Mali-G76 MC4.
+- **Asset limits:** Up to `64` named assets, `256` frames, `64` animation tags, and `4` font metric tables per game (multi-page `atlas_*.png` output via `tools/pack-assets.py`).
+- **Pre-alpha toolchain:** Blood `v0.0.22` expects breaking changes before `1.0`.
 
 ## Contributing & License
 

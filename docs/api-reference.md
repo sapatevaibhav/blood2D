@@ -30,7 +30,7 @@ Final deliverables export to `build/outputs/apk/` and `build/outputs/aab/`.
 | `orientation` | `"portrait"` | `portrait` or `landscape` |
 | `renderer` | `"vulkan"` | `"vulkan"`, `"gles3"`, or `"auto"` (compile-time selection) |
 | `present_mode` | `"mailbox"` | Vulkan present mode: `"mailbox"` or `"fifo"` (override via `BLOOD2D_PRESENT_MODE`) |
-| `icon` | *(default)* | Optional relative PNG path staged as `ic_launcher.png` |
+| `icon` | *(default)* | Optional relative PNG path staged to `mipmap-nodpi/blood2d_custom_icon.png` (wired via `${appIcon}` in `AndroidManifest.xml`) |
 | `min_sdk` | `28` | Android API level (28+ floor required by Blood `android-arm64`) |
 | `debug_hud` | `false` | Opt-in on-screen FPS/telemetry overlay (also suppresses `Blood2DPerf` logcat in release builds when `false`) |
 | `assets` | `{}` | Offline packer overrides: `max_atlas_size`, `power_of_two`, `trim`, `rotate`, `padding`, `extrude`, `fonts`, `audio_slots` |
@@ -57,12 +57,12 @@ blood2d build examples/my-game --release --aab
 | `blood2d.input` (`input.blood`) | `TouchAction`, `TouchTracker` (4 pointers), `PointerState` |
 | `blood2d.input` (`gesture.blood`) | `GestureKind`, `GestureEvent`, `GestureDetector` (`Tap`, `Drag`, 4-way `Swipe`) |
 | `blood2d.scene` | `SceneKind`, `SceneStack` (depth `8`), `Transition` (two-phase screen fade) |
-| `blood2d.core` (`core.blood`) | `clamp_dt`, `FrameSnapshot` (`96` B ABI v10 telemetry + batched audio state) |
+| `blood2d.core` (`core.blood`) | `clamp_dt`, `FrameSnapshot` (`96` B ABI v11 telemetry + batched audio state) |
 | `blood2d.core` (`util.blood`) | `ease` (`EASE_*`), `Timer` (one-shot/repeating), `Tween`, `screen_fade_cmd` |
 | `blood2d.core` (`save.blood`) | `SaveStore` (versioned `B2DS` binary key-value store, `32` FNV-1a entries, `encode_bytes` / `decode_bytes`) |
 | `blood2d.audio` | `SFX_*` flags, `MUSIC_CMD_*`, `AudioState` (master/music/SFX volume, mute, music transport, event drain) |
 | `blood2d.animation` | `LoopMode`, `Clip`, `AnimPlayer` (one-shot frame event detection) |
-| `blood2d.assets` | `AssetTable` (`13736` B: `64` entries, `256` `FrameInfo`, `4` `FontMetrics`), `AseInfo`, pure-Blood Aseprite decoder (`parse_aseprite`), `ShelfPacker` |
+| `blood2d.assets` | `AssetTable` (`64` entries, `256` `FrameInfo`, `64` `AssetTag`, `4` `FontMetrics`, `tag_clip`), `AseInfo`, pure-Blood Aseprite decoder (`parse_aseprite`), `ShelfPacker` |
 | `blood2d.graphics` (`graphics.blood`) | `DrawCmd` (`72` B), `quad_cmd`, `quad_cmd_rotated`, `sprite_cmd`, `sprite_frame_cmd_ex`, `sdf_cmd`, `clip_push_cmd`, `clip_reset_cmd` |
 | `blood2d.graphics` (`shapes.blood`) | `line_cmd`, `rect_outline_cmds`, `progress_bar_cmds`, `crosshair_cmds`, `circle_outline_cmds` |
 | `blood2d.graphics` (`font.blood`, `text.blood`, `layout.blood`) | `BitmapFont` (`from_assets`, `ascii_grid`, `sdf_ascii_grid`, proportional advances, `draw_wrapped`, `draw_shadowed`, `draw_u32`), built-in 5×7 HUD text, `button_pressed`, `hit_button` |
@@ -74,3 +74,7 @@ Run `blood2d assets <game>` (also invoked automatically by `blood2d build`). Wri
 - `atlas_<n>.png`: power-of-two RGBA8 pages (`nearest` sprites separated from `linear` `*_sdf.png` fonts).
 - `fonts/<name>.font.json`: exported proportional glyph metrics.
 - Audio files copied under their relative paths (`sfx/` = SFX, `music/` = looping music).
+
+## Host Save Persistence (ABI v11)
+
+Export `game_save_load` and `game_save_export` (backed by `SaveStore.decode_bytes` / `encode_bytes`). The Android host loads `filesDir/blood2d_save.bin` on startup and writes it atomically on pause/shutdown (max `396` B).
