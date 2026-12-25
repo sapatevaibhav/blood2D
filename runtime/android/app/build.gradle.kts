@@ -27,12 +27,20 @@ val bloodVersionCode = bloodProp("blood2d.versionCode", "1").toInt()
 val bloodOrientation = bloodProp("blood2d.orientation", "portrait")
 val bloodMinSdk = bloodProp("blood2d.minSdk", "28").toInt()
 val bloodRenderer = bloodProp("blood2d.renderer", "vulkan").lowercase()
+val bloodPresentMode = bloodProp("blood2d.presentMode", "mailbox").lowercase()
 val bloodDebugHud = bloodProp("blood2d.debugHud", "true").toBooleanStrictOrNull() ?: true
 val bloodOutputDir = file(bloodProp("blood2d.outputDir", rootProject.file("../../build/outputs").absolutePath))
+val bloodIconResDir = rootProject.file("../../build/android-res")
 
 require(bloodRenderer in setOf("vulkan", "gles3", "auto")) {
     "Invalid blood2d.renderer='$bloodRenderer' (expected vulkan, gles3, or auto)"
 }
+require(bloodPresentMode in setOf("mailbox", "fifo")) {
+    "Invalid blood2d.presentMode='$bloodPresentMode' (expected mailbox or fifo)"
+}
+
+val releaseKeystorePath = System.getenv("BLOOD2D_KEYSTORE")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()
 
 val enableVulkan = bloodRenderer == "vulkan" || bloodRenderer == "auto"
 val enableGles3 = bloodRenderer == "gles3" || bloodRenderer == "auto"
@@ -70,13 +78,36 @@ android {
                 arguments += listOf(
                     "-DANDROID_STL=none",
                     "-DBLOOD2D_ENABLE_VULKAN=${if (enableVulkan) "ON" else "OFF"}",
+                    "-DBLOOD2D_VK_PRESENT_FIFO=${if (bloodPresentMode == "fifo") "ON" else "OFF"}",
                 )
+            }
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("BLOOD2D_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("BLOOD2D_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("BLOOD2D_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }
 
     sourceSets {
         getByName("main") {
+            if (bloodIconResDir.exists()) {
+                res.srcDir(bloodIconResDir)
+            }
             if (enableVulkan) {
                 java.srcDir("src/rendererVulkan/kotlin")
             }

@@ -19,18 +19,18 @@ import android.widget.TextView
 class PerfHud(private val activity: Activity, initialBackend: String) {
     val view: TextView = TextView(activity).apply {
         text = "Blood2D [$initialBackend] — initializing..."
-        textSize = 13f
+        textSize = 10f
         typeface = Typeface.MONOSPACE
         setTextColor(Color.parseColor("#FFCBD5E1"))
         setBackgroundColor(Color.parseColor("#AA0F1115"))
-        setPadding(28, 20, 28, 20)
+        setPadding(18, 12, 18, 12)
     }
 
     private val lp = FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.WRAP_CONTENT,
         FrameLayout.LayoutParams.WRAP_CONTENT,
         Gravity.TOP or Gravity.START,
-    ).apply { setMargins(24, 140, 24, 24) }
+    ).apply { setMargins(20, 120, 20, 20) }
 
     private var frames = 0
     private var dtSumMs = 0.0
@@ -51,7 +51,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
                 @Suppress("DEPRECATION")
                 insets.systemWindowInsetTop
             }
-            lp.topMargin = topInset + 24
+            lp.topMargin = topInset + 10
             view.layoutParams = lp
             insets
         }

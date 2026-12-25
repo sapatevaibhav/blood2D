@@ -505,8 +505,9 @@ bool create_swapchain(uint32_t req_w, uint32_t req_h) {
     }
     if (img_count > 8) img_count = 8;
 
-    // Prefer MAILBOX (low-latency triple-buffer without blocking on old queued frames) if available.
+    // Prefer MAILBOX unless BLOOD2D_VK_PRESENT_FIFO is enabled (info.json "present_mode": "fifo").
     VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+#ifndef BLOOD2D_VK_PRESENT_FIFO
     uint32_t pm_count = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(g_vk.phys, g_vk.surface, &pm_count, nullptr);
     VkPresentModeKHR pms[16]{};
@@ -518,6 +519,7 @@ bool create_swapchain(uint32_t req_w, uint32_t req_h) {
             break;
         }
     }
+#endif
 
     VkSwapchainCreateInfoKHR sci{};
     sci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;

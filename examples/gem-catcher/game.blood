@@ -472,7 +472,7 @@ priv fn build_draw_commands(
     let title_scale = s.viewport.to_screen_scale(5.2)
     let ui_scale = s.viewport.to_screen_scale(2.7)
     let small_scale = s.viewport.to_screen_scale(1.9)
-    let hud_top = s.viewport.virtual_to_screen(safe.x + safe.w * 0.5, safe.y + 84.0)
+    let hud_top = s.viewport.virtual_to_screen(safe.x + safe.w * 0.5, safe.y + 116.0)
     let scene = blood2d.scene.scene_from_u32(s.scene)
 
     if scene is .Playing {
@@ -480,7 +480,7 @@ priv fn build_draw_commands(
         let pip_gap = 8.0
         let total_w = MAX_LIVES.to_f32() * pip_sz + (MAX_LIVES - 1).to_f32() * pip_gap
         let px0 = safe.x + (safe.w - total_w) * 0.5
-        let py0 = safe.y + 148.0
+        let py0 = safe.y + 180.0
         for i in 0..MAX_LIVES {
             let pc = if i < s.lives { red } else { blood2d.math.Color.from_hex(0x1E293B, 1.0) }
             let pr = s.viewport.to_screen_rect(blood2d.math.Rect.new(px0 + i.to_f32() * (pip_sz + pip_gap), py0, pip_sz, pip_sz))

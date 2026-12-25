@@ -7,7 +7,7 @@ on:
 
 jobs:
   blood-checks:
-    name: Blood test & check
+    name: Blood test, check & asset packer
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -23,6 +23,11 @@ jobs:
           blood --version
           blood test
           blood check
+
+      - name: Smoke-test offline asset packer
+        run: |
+          python3 tools/pack-assets.py --assets examples/moving-hero/assets --out build/ci-assets/moving-hero
+          python3 tools/pack-assets.py --assets examples/gem-catcher/assets --config examples/gem-catcher/info.json --out build/ci-assets/gem-catcher
 
   android-build:
     name: Android APK (${{ matrix.renderer }})
@@ -65,3 +70,43 @@ jobs:
         with:
           name: moving-hero-${{ matrix.renderer }}-debug
           path: build/outputs/apk/moving_hero-${{ matrix.renderer }}-debug.apk
+
+  android-release:
+    name: Android release APK & AAB (vulkan)
+    runs-on: ubuntu-24.04
+    needs: blood-checks
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK & NDK 28.2.13676358
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 cmake;3.22.13676358"
+
+      - name: Install Blood 0.0.22
+        run: |
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Build release APK and AAB
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+          BLOOD2D_RENDERER: vulkan
+        run: |
+          ./tools/build-blood-android.sh examples/gem-catcher
+          ./runtime/android/gradlew -p runtime/android assembleRelease bundleRelease --no-daemon
+
+      - name: Upload release deliverables
+        uses: actions/upload-artifact@v4
+        with:
+          name: gem-catcher-vulkan-release
+          path: |
+            build/outputs/apk/gem_catcher-vulkan-release*.apk
+            build/outputs/aab/gem_catcher-vulkan-release*.aab

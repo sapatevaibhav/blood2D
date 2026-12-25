@@ -157,7 +157,7 @@ idea.md           Specification & roadmap
 This project is actively **work in progress**. Known gaps today:
 
 - Android `arm64-v8a` only (API 28+); no iOS, desktop, or x86_64 emulator ABI yet.
-- Tested on two physical Qualcomm Adreno devices (**OnePlus CPH2793 / Adreno 825 / Android 16** and **vivo V2247 / Adreno 610 / Android 15**); non-Adreno GPUs (Mali, PowerVR, Xclipse) are not tested yet. Active `VK_LAYER_KHRONOS_validation` runs (`blood2d validate`) pass with zero errors/warnings on Adreno 825.
+- Tested on three physical devices across **both Qualcomm Adreno and ARM Mali**: **OnePlus CPH2793** (Adreno 825, Android 16, `1272×2772` @ 120 Hz), **vivo V2247** (Adreno 610, Android 15, `1080×2388` @ 60 Hz), and **Redmi Note 8 Pro** (Mali-G76 MC4, Android 11, `1080×2340` @ 60 Hz); PowerVR and Xclipse are not tested yet. Active `VK_LAYER_KHRONOS_validation` runs pass with zero errors/warnings on both Adreno 825 and Mali-G76 MC4.
 - Packed sprite atlas supports up to `64` named assets (`AssetTable`) in a single power-of-two page up to `2048×2048`; larger images spill onto standalone GPU slots `2..31`.
 - Gradle wrapper (`runtime/android/gradlew`, Gradle `8.14.5`) is committed (`blood2d` prefers it over cached/system Gradle).
 - Blood itself is pre-alpha (`v0.0.22`) with breaking changes expected before `1.0`.

@@ -35,6 +35,8 @@ vals = {
     "VERSION_CODE": "1",
     "ORIENTATION": "portrait",
     "RENDERER": "vulkan",
+    "PRESENT_MODE": "mailbox",
+    "ICON": "",
     "MIN_SDK": "28",
     "DEBUG_HUD": "true",
 }
@@ -51,6 +53,8 @@ if info_path.exists():
         "version_code": "VERSION_CODE",
         "orientation": "ORIENTATION",
         "renderer": "RENDERER",
+        "present_mode": "PRESENT_MODE",
+        "icon": "ICON",
         "min_sdk": "MIN_SDK",
         "debug_hud": "DEBUG_HUD",
     }
@@ -62,6 +66,10 @@ if info_path.exists():
 vals["RENDERER"] = vals["RENDERER"].lower()
 if vals["RENDERER"] not in ("vulkan", "gles3", "auto"):
     sys.exit(f"ERROR: invalid renderer '{vals['RENDERER']}' in info.json (expected vulkan, gles3, or auto)")
+
+vals["PRESENT_MODE"] = vals["PRESENT_MODE"].lower()
+if vals["PRESENT_MODE"] not in ("mailbox", "fifo"):
+    sys.exit(f"ERROR: invalid present_mode '{vals['PRESENT_MODE']}' in info.json (expected mailbox or fifo)")
 
 if int(vals["MIN_SDK"]) < 28:
     sys.exit(f"ERROR: min_sdk={vals['MIN_SDK']} is below Blood android-arm64 floor (28)")
@@ -81,23 +89,43 @@ while IFS='=' read -r k v; do
     VERSION_CODE) VERSION_CODE="$v" ;;
     ORIENTATION) ORIENTATION="$v" ;;
     RENDERER) RENDERER="$v" ;;
+    PRESENT_MODE) PRESENT_MODE="$v" ;;
+    ICON) ICON="$v" ;;
     MIN_SDK) MIN_SDK="$v" ;;
     DEBUG_HUD) DEBUG_HUD="$(echo "$v" | tr '[:upper:]' '[:lower:]')" ;;
   esac
 done <<< "$CFG_OUT"
 
-# Allow CLI override via BLOOD2D_RENDERER=vulkan|gles3|auto
+# Allow CLI overrides via BLOOD2D_RENDERER and BLOOD2D_PRESENT_MODE
 RENDERER="${BLOOD2D_RENDERER:-$RENDERER}"
 case "$RENDERER" in
   vulkan|gles3|auto) ;;
   *) echo "ERROR: invalid BLOOD2D_RENDERER='$RENDERER'" >&2; exit 1 ;;
 esac
+PRESENT_MODE="${BLOOD2D_PRESENT_MODE:-$PRESENT_MODE}"
+case "$PRESENT_MODE" in
+  mailbox|fifo) ;;
+  *) echo "ERROR: invalid BLOOD2D_PRESENT_MODE='$PRESENT_MODE' (expected mailbox or fifo)" >&2; exit 1 ;;
+esac
 
 echo "== Blood2D Build Config =="
 echo "  game:        $GAME_DIR ($PKG_NAME)"
 echo "  app:         $APP_NAME ($APP_ID) v$VERSION_NAME ($VERSION_CODE)"
-echo "  renderer:    $RENDERER"
+echo "  renderer:    $RENDERER (present: $PRESENT_MODE)"
 echo "  orientation: $ORIENTATION | minSdk: $MIN_SDK"
+
+# Optional game-local launcher icon staged outside tracked runtime/android/res.
+rm -rf "$ROOT_DIR/build/android-res"
+if [[ -n "$ICON" ]]; then
+  ICON_SRC="$GAME_DIR/$ICON"
+  if [[ ! -f "$ICON_SRC" ]]; then
+    echo "ERROR: icon '$ICON' in info.json not found at $ICON_SRC" >&2
+    exit 1
+  fi
+  mkdir -p "$ROOT_DIR/build/android-res/mipmap-xxxhdpi"
+  cp "$ICON_SRC" "$ROOT_DIR/build/android-res/mipmap-xxxhdpi/ic_launcher.png"
+  echo "  icon:        $ICON"
+fi
 
 ANDROID_MAIN="$ROOT_DIR/runtime/android/app/src/main"
 mkdir -p "$ROOT_DIR/build" "$ROOT_DIR/generated" "$ANDROID_MAIN/jniLibs/arm64-v8a"
@@ -180,6 +208,7 @@ blood2d.versionCode=$VERSION_CODE
 blood2d.orientation=$ORIENTATION
 blood2d.minSdk=$MIN_SDK
 blood2d.renderer=$RENDERER
+blood2d.presentMode=$PRESENT_MODE
 blood2d.debugHud=$DEBUG_HUD
 EOF
 
