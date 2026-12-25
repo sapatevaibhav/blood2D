@@ -4,8 +4,8 @@ package dev.blood2d.poc
  * Reusable zero-allocation telemetry snapshot matching Blood's `blood2d_core_FrameSnapshot`.
  */
 class FrameState {
-    val floats = FloatArray(9)
-    val ints = IntArray(8)
+    val floats = FloatArray(12)
+    val ints = IntArray(12)
 
     val x: Float get() = floats[0]
     val y: Float get() = floats[1]
@@ -16,6 +16,9 @@ class FrameState {
     val b: Float get() = floats[6]
     val width: Float get() = floats[7]
     val height: Float get() = floats[8]
+    val masterVolume: Float get() = floats[9]
+    val musicVolume: Float get() = floats[10]
+    val sfxVolume: Float get() = floats[11]
 
     val paused: Boolean get() = ints[0] != 0
     val initialized: Boolean get() = ints[1] != 0
@@ -25,6 +28,10 @@ class FrameState {
     val drawCount: Int get() = ints[5]
     val scene: Int get() = ints[6]
     val sfxMask: Int get() = ints[7]
+    val musicSlot: Int get() = ints[8]
+    val musicCmd: Int get() = ints[9]
+    val musicLoop: Boolean get() = ints[10] != 0
+    val muted: Boolean get() = ints[11] != 0
 }
 
 /**
@@ -61,7 +68,7 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 9
+    const val EXPECTED_ABI_VERSION: Int = 10
 
     init {
         System.loadLibrary("blood_game")

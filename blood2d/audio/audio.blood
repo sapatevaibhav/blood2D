@@ -1,13 +1,34 @@
 namespace blood2d.audio
 
 /// Standard SFX event bit flags emitted by games inside `FrameSnapshot.sfx_mask`.
-/// Hosts map active bits to registered SoundPool clips without extra JNI calls per event.
+/// Hosts map active bits to registered AAudio clips without extra JNI calls per event.
 pub const SFX_NONE: u32 = 0u32
 pub const SFX_TAP: u32 = 1u32 << 0
 pub const SFX_BOUNCE: u32 = 1u32 << 1
 pub const SFX_SCORE: u32 = 1u32 << 2
 pub const SFX_HIT: u32 = 1u32 << 3
 pub const SFX_JUMP: u32 = 1u32 << 4
+
+/// One-shot music transport commands carried alongside `FrameSnapshot` (ABI v10).
+pub const MUSIC_CMD_NONE: u32 = 0u32
+pub const MUSIC_CMD_PLAY: u32 = 1u32
+pub const MUSIC_CMD_STOP: u32 = 2u32
+pub const MUSIC_CMD_PAUSE: u32 = 3u32
+pub const MUSIC_CMD_RESUME: u32 = 4u32
+
+/// Pure-Blood audio mixer & transport state drained once per frame with `FrameSnapshot`.
+/// Avoids per-property JNI calls for volumes, mute, SFX triggers, and music playback.
+@repr(C) @derive(Copy)
+pub struct AudioState {
+    pub master_volume: f32 = 1.0
+    pub music_volume: f32 = 0.7
+    pub sfx_volume: f32 = 1.0
+    pub sfx_mask: u32 = 0u32
+    pub music_slot: u32 = 0u32
+    pub music_cmd: u32 = 0u32
+    pub music_loop: u32 = 1u32
+    pub muted: u32 = 0u32
+}
 
 /// Returns `mask` with `flag` set.
 pub fn trigger(mask: u32, flag: u32) -> u32 {
@@ -26,6 +47,55 @@ pub fn drain(mut mask: u32) -> u32 {
     out
 }
 
+pub fn AudioState.play_sfx(mut a: AudioState, flag: u32) {
+    a.sfx_mask = trigger(a.sfx_mask, flag)
+}
+
+pub fn AudioState.play_music(mut a: AudioState, slot: u32, looping: bool) {
+    a.music_slot = slot
+    a.music_loop = if looping { 1u32 } else { 0u32 }
+    a.music_cmd = MUSIC_CMD_PLAY
+}
+
+pub fn AudioState.stop_music(mut a: AudioState) {
+    a.music_cmd = MUSIC_CMD_STOP
+}
+
+pub fn AudioState.pause_music(mut a: AudioState) {
+    a.music_cmd = MUSIC_CMD_PAUSE
+}
+
+pub fn AudioState.resume_music(mut a: AudioState) {
+    a.music_cmd = MUSIC_CMD_RESUME
+}
+
+pub fn AudioState.set_master_volume(mut a: AudioState, vol: f32) {
+    a.master_volume = blood2d.math.clamp_f32(vol, 0.0, 1.0)
+}
+
+pub fn AudioState.set_music_volume(mut a: AudioState, vol: f32) {
+    a.music_volume = blood2d.math.clamp_f32(vol, 0.0, 1.0)
+}
+
+pub fn AudioState.set_sfx_volume(mut a: AudioState, vol: f32) {
+    a.sfx_volume = blood2d.math.clamp_f32(vol, 0.0, 1.0)
+}
+
+pub fn AudioState.toggle_mute(mut a: AudioState) -> bool {
+    a.muted = if a.muted == 0u32 { 1u32 } else { 0u32 }
+    a.muted != 0u32
+}
+
+pub fn AudioState.is_muted(a: AudioState) -> bool {
+    a.muted != 0u32
+}
+
+/// Clears one-shot SFX and music transport events after snapshot emission, keeping volumes/mute.
+pub fn AudioState.drain_events(mut a: AudioState) {
+    a.sfx_mask = SFX_NONE
+    a.music_cmd = MUSIC_CMD_NONE
+}
+
 test "sfx bitmask triggers, checks, and drains without losing concurrent events" {
     let m: u32 = SFX_NONE
     m = trigger(m, SFX_TAP)
@@ -36,4 +106,21 @@ test "sfx bitmask triggers, checks, and drains without losing concurrent events"
     let drained = drain(mut m)
     assert drained == (SFX_TAP | SFX_BOUNCE)
     assert m == SFX_NONE
+}
+
+test "audio state batches volumes, mute, music commands, and clears one-shot events" {
+    let a = AudioState {}
+    a.set_master_volume(1.8)
+    a.set_music_volume(-0.2)
+    a.set_sfx_volume(0.65)
+    assert a.master_volume == 1.0 && a.music_volume == 0.0 && a.sfx_volume == 0.65
+    a.play_sfx(SFX_TAP)
+    a.play_sfx(SFX_SCORE)
+    a.play_music(5u32, true)
+    assert has(a.sfx_mask, SFX_TAP) && has(a.sfx_mask, SFX_SCORE)
+    assert a.music_cmd == MUSIC_CMD_PLAY && a.music_slot == 5u32 && a.music_loop == 1u32
+    assert a.toggle_mute() && a.is_muted()
+    a.drain_events()
+    assert a.sfx_mask == SFX_NONE && a.music_cmd == MUSIC_CMD_NONE
+    assert a.sfx_volume == 0.65 && a.is_muted()
 }

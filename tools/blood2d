@@ -193,7 +193,7 @@ EOF
   cat > "$dir/game.blood" <<EOF
 namespace $pkg_name
 
-pub const ABI_VERSION: u32 = 9
+pub const ABI_VERSION: u32 = 10
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 

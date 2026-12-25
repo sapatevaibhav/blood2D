@@ -11,6 +11,12 @@ constexpr const char* kTag = "Blood2DAudio";
 constexpr uint32_t kMaxClips = 16;
 constexpr uint32_t kMaxVoices = 12;
 
+constexpr int32_t kMusicCmdNone = 0;
+constexpr int32_t kMusicCmdPlay = 1;
+constexpr int32_t kMusicCmdStop = 2;
+constexpr int32_t kMusicCmdPause = 3;
+constexpr int32_t kMusicCmdResume = 4;
+
 struct Clip {
     float* mono = nullptr;
     uint32_t frames = 0;
@@ -22,12 +28,48 @@ struct Voice {
     int32_t active = 0; // accessed via __atomic builtins (lock-free audio callback)
 };
 
+inline uint32_t float_to_bits(float v) {
+    uint32_t b = 0;
+    memcpy(&b, &v, sizeof(b));
+    return b;
+}
+
+inline float bits_to_float(uint32_t b) {
+    float v = 0.0f;
+    memcpy(&v, &b, sizeof(v));
+    return v;
+}
+
+inline float clamp01(float v) {
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
 AAudioStream* g_stream = nullptr;
 int32_t g_sample_rate = 48000;
 int32_t g_channels = 2;
 Clip g_clips[kMaxClips]{};
 Voice g_voices[kMaxVoices]{};
 uint32_t g_next_voice = 0;
+
+// Lock-free mixer parameters (written by render thread, read by AAudio callback).
+uint32_t g_master_vol_bits = 0x3f800000u; // 1.0f
+uint32_t g_music_vol_bits = 0x3f333333u;  // 0.7f
+uint32_t g_sfx_vol_bits = 0x3f800000u;    // 1.0f
+int32_t g_muted = 0;
+
+// Lock-free music channel state.
+int32_t g_music_clip_idx = -1;
+uint32_t g_music_cursor = 0;
+int32_t g_music_playing = 0;
+int32_t g_music_paused = 0;
+int32_t g_music_loop = 1;
+
+// Callback-local smoothed gains to prevent clicks on volume/mute/pause/resume.
+float g_cur_master_gain = 0.0f;
+float g_cur_music_gain = 0.0f;
+float g_cur_sfx_gain = 1.0f;
 
 inline uint16_t read_u16_le(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -38,6 +80,18 @@ inline uint32_t read_u32_le(const uint8_t* p) {
         | (static_cast<uint32_t>(p[1]) << 8)
         | (static_cast<uint32_t>(p[2]) << 16)
         | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+inline float ramp_toward(float cur, float target, float step) {
+    if (cur < target) {
+        cur += step;
+        return (cur > target) ? target : cur;
+    }
+    if (cur > target) {
+        cur -= step;
+        return (cur < target) ? target : cur;
+    }
+    return cur;
 }
 
 aaudio_data_callback_result_t on_audio_ready(
@@ -51,6 +105,17 @@ aaudio_data_callback_result_t on_audio_ready(
     const int32_t total = num_frames * ch;
     memset(out, 0, static_cast<size_t>(total) * sizeof(float));
 
+    const int32_t muted = __atomic_load_n(&g_muted, __ATOMIC_ACQUIRE);
+    const float target_master = muted ? 0.0f : bits_to_float(__atomic_load_n(&g_master_vol_bits, __ATOMIC_ACQUIRE));
+    const float target_sfx = bits_to_float(__atomic_load_n(&g_sfx_vol_bits, __ATOMIC_ACQUIRE));
+    const int32_t m_playing = __atomic_load_n(&g_music_playing, __ATOMIC_ACQUIRE);
+    const int32_t m_paused = __atomic_load_n(&g_music_paused, __ATOMIC_ACQUIRE);
+    const float target_music = (m_playing && !m_paused)
+        ? bits_to_float(__atomic_load_n(&g_music_vol_bits, __ATOMIC_ACQUIRE))
+        : 0.0f;
+    const float ramp_step = (g_sample_rate > 0) ? (1.0f / (static_cast<float>(g_sample_rate) * 0.006f)) : 0.01f;
+
+    // 1. Mix concurrent SFX voices.
     for (uint32_t v = 0; v < kMaxVoices; ++v) {
         if (__atomic_load_n(&g_voices[v].active, __ATOMIC_ACQUIRE) == 0) {
             continue;
@@ -62,12 +127,14 @@ aaudio_data_callback_result_t on_audio_ready(
         }
         const Clip& clip = g_clips[cidx];
         uint32_t cur = g_voices[v].cursor;
+        float sfx_gain = g_cur_sfx_gain;
         for (int32_t f = 0; f < num_frames; ++f) {
             if (cur >= clip.frames) {
                 __atomic_store_n(&g_voices[v].active, 0, __ATOMIC_RELEASE);
                 break;
             }
-            const float sample = clip.mono[cur++];
+            sfx_gain = ramp_toward(sfx_gain, target_sfx, ramp_step);
+            const float sample = clip.mono[cur++] * sfx_gain;
             const int32_t base = f * ch;
             for (int32_t c = 0; c < ch; ++c) {
                 out[base + c] += sample;
@@ -75,12 +142,57 @@ aaudio_data_callback_result_t on_audio_ready(
         }
         g_voices[v].cursor = cur;
     }
+    g_cur_sfx_gain = ramp_toward(g_cur_sfx_gain, target_sfx, ramp_step * static_cast<float>(num_frames));
 
-    // Simple soft clip protection against multi-voice overlap distortion.
-    for (int32_t i = 0; i < total; ++i) {
-        if (out[i] > 1.0f) out[i] = 1.0f;
-        else if (out[i] < -1.0f) out[i] = -1.0f;
+    // 2. Mix looping background music channel.
+    const int32_t m_idx = __atomic_load_n(&g_music_clip_idx, __ATOMIC_ACQUIRE);
+    const int32_t m_loop = __atomic_load_n(&g_music_loop, __ATOMIC_ACQUIRE);
+    if (m_idx >= 0 && static_cast<uint32_t>(m_idx) < kMaxClips && g_clips[m_idx].mono && (m_playing || g_cur_music_gain > 0.0001f)) {
+        const Clip& mclip = g_clips[m_idx];
+        uint32_t mcur = g_music_cursor;
+        float mg = g_cur_music_gain;
+        for (int32_t f = 0; f < num_frames; ++f) {
+            mg = ramp_toward(mg, target_music, ramp_step);
+            if (!m_playing || m_paused) {
+                if (mg <= 0.0001f) {
+                    mg = 0.0f;
+                    break;
+                }
+            }
+            if (mcur >= mclip.frames) {
+                if (m_loop) {
+                    mcur = 0;
+                } else {
+                    __atomic_store_n(&g_music_playing, 0, __ATOMIC_RELEASE);
+                    mg = 0.0f;
+                    break;
+                }
+            }
+            const float sample = mclip.mono[mcur++] * mg;
+            const int32_t base = f * ch;
+            for (int32_t c = 0; c < ch; ++c) {
+                out[base + c] += sample;
+            }
+        }
+        g_music_cursor = mcur;
+        g_cur_music_gain = mg;
+    } else {
+        g_cur_music_gain = ramp_toward(g_cur_music_gain, target_music, ramp_step * static_cast<float>(num_frames));
     }
+
+    // 3. Apply click-free master gain / mute ramp + soft clip protection.
+    float master = g_cur_master_gain;
+    for (int32_t f = 0; f < num_frames; ++f) {
+        master = ramp_toward(master, target_master, ramp_step);
+        const int32_t base = f * ch;
+        for (int32_t c = 0; c < ch; ++c) {
+            float s = out[base + c] * master;
+            if (s > 1.0f) s = 1.0f;
+            else if (s < -1.0f) s = -1.0f;
+            out[base + c] = s;
+        }
+    }
+    g_cur_master_gain = master;
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
@@ -165,12 +277,46 @@ void trigger_clip(uint32_t slot) {
     __atomic_store_n(&g_voices[v].active, 1, __ATOMIC_RELEASE);
 }
 
+void apply_music_cmd(int32_t slot, int32_t cmd, int32_t loop) {
+    switch (cmd) {
+        case kMusicCmdPlay:
+            if (slot >= 0 && static_cast<uint32_t>(slot) < kMaxClips && g_clips[slot].mono) {
+                __atomic_store_n(&g_music_playing, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_music_clip_idx, slot, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_music_loop, loop ? 1 : 0, __ATOMIC_RELEASE);
+                g_music_cursor = 0;
+                __atomic_store_n(&g_music_paused, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_music_playing, 1, __ATOMIC_RELEASE);
+            }
+            break;
+        case kMusicCmdStop:
+            __atomic_store_n(&g_music_playing, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_music_paused, 0, __ATOMIC_RELEASE);
+            g_music_cursor = 0;
+            break;
+        case kMusicCmdPause:
+            __atomic_store_n(&g_music_paused, 1, __ATOMIC_RELEASE);
+            break;
+        case kMusicCmdResume:
+            __atomic_store_n(&g_music_paused, 0, __ATOMIC_RELEASE);
+            break;
+        default:
+            break;
+    }
+}
+
 void close_stream() {
     if (g_stream) {
         AAudioStream_requestStop(g_stream);
         AAudioStream_close(g_stream);
         g_stream = nullptr;
     }
+    __atomic_store_n(&g_music_playing, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_music_paused, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_music_clip_idx, -1, __ATOMIC_RELEASE);
+    g_music_cursor = 0;
+    g_cur_master_gain = 0.0f;
+    g_cur_music_gain = 0.0f;
     for (uint32_t v = 0; v < kMaxVoices; ++v) {
         __atomic_store_n(&g_voices[v].active, 0, __ATOMIC_RELEASE);
     }
@@ -219,6 +365,7 @@ Java_dev_blood2d_poc_AudioNative_nativeInit(JNIEnv* /* env */, jclass /* clazz *
     const int32_t buf_frames = AAudioStream_getBufferSizeInFrames(g_stream);
     const int32_t perf = AAudioStream_getPerformanceMode(g_stream);
     const int32_t sharing = AAudioStream_getSharingMode(g_stream);
+    g_cur_master_gain = 0.0f;
 
     rc = AAudioStream_requestStart(g_stream);
     if (rc != AAUDIO_OK) {
@@ -256,6 +403,28 @@ Java_dev_blood2d_poc_AudioNative_nativeLoadWav(
 }
 
 JNIEXPORT void JNICALL
+Java_dev_blood2d_poc_AudioNative_nativeApplyState(
+    JNIEnv* /* env */,
+    jclass /* clazz */,
+    jfloat master_vol,
+    jfloat music_vol,
+    jfloat sfx_vol,
+    jint muted,
+    jint music_slot,
+    jint music_cmd,
+    jint music_loop
+) {
+    if (!g_stream) return;
+    __atomic_store_n(&g_master_vol_bits, float_to_bits(clamp01(master_vol)), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_music_vol_bits, float_to_bits(clamp01(music_vol)), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sfx_vol_bits, float_to_bits(clamp01(sfx_vol)), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_muted, muted ? 1 : 0, __ATOMIC_RELEASE);
+    if (music_cmd != kMusicCmdNone) {
+        apply_music_cmd(music_slot, music_cmd, music_loop);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_dev_blood2d_poc_AudioNative_nativePlayMask(JNIEnv* /* env */, jclass /* clazz */, jint mask) {
     if (!g_stream || mask == 0) return;
     const uint32_t m = static_cast<uint32_t>(mask);
@@ -268,12 +437,18 @@ Java_dev_blood2d_poc_AudioNative_nativePlayMask(JNIEnv* /* env */, jclass /* cla
 
 JNIEXPORT void JNICALL
 Java_dev_blood2d_poc_AudioNative_nativePause(JNIEnv* /* env */, jclass /* clazz */) {
-    if (g_stream) AAudioStream_requestPause(g_stream);
+    if (g_stream) {
+        g_cur_master_gain = 0.0f;
+        AAudioStream_requestPause(g_stream);
+    }
 }
 
 JNIEXPORT void JNICALL
 Java_dev_blood2d_poc_AudioNative_nativeResume(JNIEnv* /* env */, jclass /* clazz */) {
-    if (g_stream) AAudioStream_requestStart(g_stream);
+    if (g_stream) {
+        g_cur_master_gain = 0.0f;
+        AAudioStream_requestStart(g_stream);
+    }
 }
 
 JNIEXPORT void JNICALL

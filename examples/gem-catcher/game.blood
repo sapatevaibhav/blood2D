@@ -1,6 +1,6 @@
 namespace gem_catcher
 
-pub const ABI_VERSION: u32 = 9
+pub const ABI_VERSION: u32 = 10
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 priv const MAX_ITEMS: u64 = 12
@@ -9,6 +9,7 @@ priv const ITEM_NONE: u32 = 0
 priv const ITEM_GEM: u32 = 1
 priv const ITEM_HAZARD: u32 = 2
 priv const MAX_LIVES: u32 = 3
+priv const MUSIC_THEME_SLOT: u32 = 5u32
 
 priv const BASKET_PATH: str = "basket.aseprite"
 priv const GEM_PATH: str = "gem.aseprite"
@@ -59,6 +60,7 @@ pub struct GameState {
     pub catch_count: u32 = 0
     pub tick_count: u32 = 0
     pub pending_sfx: u32 = 0
+    pub audio: blood2d.audio.AudioState = blood2d.audio.AudioState {}
     pub safe: blood2d.math.SafeInsets = blood2d.math.SafeInsets {}
     pub viewport: blood2d.math.Viewport = blood2d.math.Viewport {}
     pub camera: blood2d.math.Camera2D = blood2d.math.Camera2D {}
@@ -116,7 +118,12 @@ priv fn start_round(mut s: GameState) {
     s.player_x = (VIRTUAL_W - s.player_w) * 0.5
     s.target_x = s.player_x
     s.scene = blood2d.scene.SceneKind.Playing.to_u32()
+    s.audio.set_music_volume(0.65)
     s.pending_sfx = blood2d.audio.trigger(s.pending_sfx, blood2d.audio.SFX_TAP)
+}
+
+priv fn mute_button_rect(safe: blood2d.math.Rect) -> blood2d.math.Rect {
+    blood2d.math.Rect.new(safe.right() - 94.0, safe.y + 18.0, 76.0, 36.0)
 }
 
 priv fn spawn_burst(mut s: GameState, cx: f32, cy: f32, kind: u32, count: u64) {
@@ -188,6 +195,9 @@ priv fn sim_init(mut s: GameState, width: u32, height: u32) -> i32 {
             viewport: vp,
             camera: blood2d.math.Camera2D.centered_on(vp),
         }
+        s.audio.set_music_volume(0.45)
+        s.audio.set_sfx_volume(0.95)
+        s.audio.play_music(MUSIC_THEME_SLOT, true)
     } else {
         s.width = w
         s.height = h
@@ -285,6 +295,7 @@ priv fn sim_update(mut s: GameState, delta_seconds: f32) {
                 if s.lives <= 1 {
                     s.lives = 0
                     s.scene = blood2d.scene.SceneKind.GameOver.to_u32()
+                    s.audio.set_music_volume(0.28)
                     return
                 } else {
                     s.lives -= 1
@@ -304,6 +315,12 @@ priv fn sim_touch(mut s: GameState, action: i32, pointer_id: i32, sx: f32, sy: f
     let scene = blood2d.scene.scene_from_u32(s.scene)
 
     if act is .Down {
+        let v = s.viewport.screen_to_virtual(sx, sy)
+        if blood2d.graphics.button_pressed(mute_button_rect(s.viewport.safe_rect()), action, v.x, v.y) {
+            s.audio.toggle_mute()
+            s.touch_count += 1
+            return
+        }
         s.touch_count += 1
         if scene is .Menu || scene is .GameOver {
             start_round(mut s)
@@ -551,6 +568,17 @@ priv fn build_draw_commands(
         )
     }
 
+    // 8. Safe-area anchored audio mute button.
+    let btn = mute_button_rect(safe)
+    let btn_screen = s.viewport.to_screen_rect(btn)
+    let is_muted = s.audio.is_muted()
+    let btn_bg = if is_muted { blood2d.math.Color.rgba(0.15, 0.08, 0.10, 0.85) } else { blood2d.math.Color.rgba(0.08, 0.13, 0.18, 0.85) }
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(btn_screen, btn_bg))
+    let label = if is_muted { "OFF" } else { "SND" }
+    let label_c = if is_muted { red } else { cyan }
+    let label_pos = s.viewport.virtual_to_screen(btn.x + btn.w * 0.5, btn.y + 8.0)
+    n = draw_ui_text_centered(font, mut out, n, label, label_pos.x, label_pos.y, small_scale * 0.92, label_c)
+
     n.to_u32()
 }
 
@@ -623,9 +651,17 @@ pub fn snapshot(mut out: blood2d.core.FrameSnapshot) {
             draw_count: 1,
             scene: s.scene,
             sfx_mask: s.pending_sfx,
+            master_volume: s.audio.master_volume,
+            music_volume: s.audio.music_volume,
+            sfx_volume: s.audio.sfx_volume,
+            music_slot: s.audio.music_slot,
+            music_cmd: s.audio.music_cmd,
+            music_loop: s.audio.music_loop,
+            muted: s.audio.muted,
         }
-        if s.pending_sfx != 0 {
+        if s.pending_sfx != 0 || s.audio.music_cmd != blood2d.audio.MUSIC_CMD_NONE {
             s.pending_sfx = blood2d.audio.SFX_NONE
+            s.audio.drain_events()
             store_state(move s)
         }
     }
@@ -736,6 +772,7 @@ pub fn pause() {
     provide { StateSlot, std.Unsafe } {
         let s = load_state()
         s.paused = 1
+        s.audio.pause_music()
         store_state(move s)
     }
 }
@@ -745,6 +782,7 @@ pub fn resume() {
     provide { StateSlot, std.Unsafe } {
         let s = load_state()
         s.paused = 0
+        s.audio.resume_music()
         store_state(move s)
     }
 }
@@ -766,10 +804,20 @@ test "gem catcher uses virtual viewport, camera shake, rotated hazards, and safe
 
     assert sim_init(mut s, 1080, 2388) == 0
     assert blood2d.scene.scene_from_u32(s.scene) is .Menu
+    assert s.audio.music_cmd == blood2d.audio.MUSIC_CMD_PLAY && s.audio.music_slot == MUSIC_THEME_SLOT
+
+    // Mute button toggles audio without starting the game.
+    let mb = mute_button_rect(s.viewport.safe_rect())
+    let ms = s.viewport.virtual_to_screen(mb.x + mb.w * 0.5, mb.y + mb.h * 0.5)
+    sim_touch(mut s, 0, 0, ms.x, ms.y)
+    assert s.audio.is_muted() && blood2d.scene.scene_from_u32(s.scene) is .Menu
+    sim_touch(mut s, 0, 0, ms.x, ms.y)
+    assert !s.audio.is_muted()
 
     // Tap starts game; screen touch maps into virtual coordinates.
     sim_touch(mut s, 0, 0, 540.0, 1200.0)
     assert blood2d.scene.scene_from_u32(s.scene) is .Playing
+    assert s.audio.music_volume == 0.65
     assert blood2d.audio.has(s.pending_sfx, blood2d.audio.SFX_TAP)
     sim_touch(mut s, 2, 0, 216.0, 1200.0)
     sim_update(mut s, 0.05)

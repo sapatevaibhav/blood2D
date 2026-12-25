@@ -7,7 +7,8 @@ pub fn clamp_dt(raw_dt: f32, max_dt: f32) -> f32 {
     blood2d.math.clamp_f32(raw_dt, 0.0, max_dt)
 }
 
-/// Fixed-layout C-compatible telemetry snapshot matching the host overlay.
+/// Fixed-layout C-compatible telemetry & batched audio command snapshot (ABI v10).
+/// Fetched once per frame so volume/mute/music/SFX changes require zero extra JNI calls.
 @repr(C) @derive(Copy)
 pub struct FrameSnapshot {
     pub x: f32 = 0.0
@@ -19,6 +20,9 @@ pub struct FrameSnapshot {
     pub b: f32 = 0.97
     pub width: f32 = 0.0
     pub height: f32 = 0.0
+    pub master_volume: f32 = 1.0
+    pub music_volume: f32 = 0.7
+    pub sfx_volume: f32 = 1.0
     pub paused: u32 = 0
     pub initialized: u32 = 0
     pub touch_count: u32 = 0
@@ -26,8 +30,16 @@ pub struct FrameSnapshot {
     pub tick_count: u32 = 0
     pub draw_count: u32 = 0
     pub scene: u32 = 1
-    /// One-shot SFX event bitmask drained on each `game_snapshot()` call.
+    /// One-shot SFX event bitmask (slots `0..15`), drained on each `game_snapshot()` call.
     pub sfx_mask: u32 = 0
+    /// Music track slot (`0..15`) used when `music_cmd == blood2d.audio.MUSIC_CMD_PLAY`.
+    pub music_slot: u32 = 0
+    /// One-shot music transport command (`blood2d.audio.MUSIC_CMD_*`), drained per snapshot.
+    pub music_cmd: u32 = 0
+    /// `1` = loop music track, `0` = play once.
+    pub music_loop: u32 = 1
+    /// `1` = mute all audio output, `0` = unmuted.
+    pub muted: u32 = 0
 }
 
 test "core clamp_dt bounds stalls and negative deltas" {

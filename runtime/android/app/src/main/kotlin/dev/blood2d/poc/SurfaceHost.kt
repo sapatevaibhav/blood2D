@@ -284,7 +284,7 @@ class SurfaceHost(
         BloodBridge.nativeUpdate(dtSec)
         val cmdCount = BloodBridge.readDrawBatch(drawBatch)
         BloodBridge.readSnapshot(frameState)
-        if (stressSprites == 0) audio.playMask(frameState.sfxMask)
+        if (stressSprites == 0) audio.applyFrame(frameState)
         renderer.renderBatch(surfaceWidth, surfaceHeight, drawBatch)
         val submitMs = (System.nanoTime() - submitStart) / 1_000_000.0
 

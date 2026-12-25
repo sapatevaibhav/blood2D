@@ -399,7 +399,7 @@ Java_dev_blood2d_poc_BloodBridge_nativeSnapshot(
         return;
     }
 
-    const jfloat floats[9] = {
+    const jfloat floats[12] = {
         snap.x,
         snap.y,
         snap.size,
@@ -409,8 +409,11 @@ Java_dev_blood2d_poc_BloodBridge_nativeSnapshot(
         snap.b,
         snap.width,
         snap.height,
+        snap.master_volume,
+        snap.music_volume,
+        snap.sfx_volume,
     };
-    const jint ints[8] = {
+    const jint ints[12] = {
         static_cast<jint>(snap.paused),
         static_cast<jint>(snap.initialized),
         static_cast<jint>(snap.touch_count),
@@ -419,9 +422,13 @@ Java_dev_blood2d_poc_BloodBridge_nativeSnapshot(
         static_cast<jint>(snap.draw_count),
         static_cast<jint>(snap.scene),
         static_cast<jint>(snap.sfx_mask),
+        static_cast<jint>(snap.music_slot),
+        static_cast<jint>(snap.music_cmd),
+        static_cast<jint>(snap.music_loop),
+        static_cast<jint>(snap.muted),
     };
-    env->SetFloatArrayRegion(out_floats, 0, 9, floats);
-    env->SetIntArrayRegion(out_ints, 0, 8, ints);
+    env->SetFloatArrayRegion(out_floats, 0, 12, floats);
+    env->SetIntArrayRegion(out_ints, 0, 12, ints);
 }
 
 JNIEXPORT jint JNICALL

@@ -5,5 +5,10 @@
   "version_code": 1,
   "orientation": "portrait",
   "renderer": "vulkan",
-  "min_sdk": 28
+  "min_sdk": 28,
+  "assets": {
+    "audio_slots": {
+      "music/theme.wav": 5
+    }
+  }
 }
