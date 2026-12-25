@@ -26,6 +26,13 @@ data class ManifestFrame(
     val flags: Int,
 )
 
+data class ManifestTag(
+    val name: String,
+    val from: Int,
+    val to: Int,
+    val direction: Int,
+)
+
 data class ManifestAsset(
     val path: String,
     val slot: Int,
@@ -35,6 +42,7 @@ data class ManifestAsset(
     val frameDurationMs: Int,
     val loopMode: Int,
     val frames: List<ManifestFrame>,
+    val tags: List<ManifestTag>,
 )
 
 data class ManifestFont(
@@ -160,6 +168,21 @@ class AssetManifest(
                 if (slot < 1 || slot > 31) {
                     throw IllegalStateException("Asset manifest entry '${o.optString("path")}' has invalid GPU slot $slot (expected 1..31)")
                 }
+                val tags = ArrayList<ManifestTag>()
+                val tagsJson = o.optJSONArray("tags")
+                if (tagsJson != null) {
+                    for (ti in 0 until tagsJson.length()) {
+                        val t = tagsJson.getJSONObject(ti)
+                        tags.add(
+                            ManifestTag(
+                                name = t.getString("name"),
+                                from = t.optInt("from", 0),
+                                to = t.optInt("to", 0),
+                                direction = t.optInt("direction", 0),
+                            )
+                        )
+                    }
+                }
                 assets.add(
                     ManifestAsset(
                         path = o.getString("path"),
@@ -170,6 +193,7 @@ class AssetManifest(
                         frameDurationMs = o.optInt("frame_duration_ms", 0),
                         loopMode = o.optInt("loop_mode", 0),
                         frames = frames,
+                        tags = tags,
                     )
                 )
             }

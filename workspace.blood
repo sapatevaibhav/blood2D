@@ -3,6 +3,7 @@ Workspace {
         "blood2d",
         "examples/moving-hero",
         "examples/gem-catcher",
+        "examples/lane-runner",
     ]
     toolchain: "0.0.22"
 }

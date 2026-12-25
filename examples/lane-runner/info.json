@@ -1,0 +1,15 @@
+{
+  "app_name": "Lane Runner",
+  "app_id": "dev.blood2d.lanerunner",
+  "version_name": "0.1.0",
+  "version_code": 1,
+  "orientation": "portrait",
+  "renderer": "vulkan",
+  "present_mode": "fifo",
+  "min_sdk": 28,
+  "assets": {
+    "audio_slots": {
+      "music/beat.wav": 5
+    }
+  }
+}

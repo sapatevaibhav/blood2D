@@ -268,6 +268,104 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterFont(
     return static_cast<jint>(rc);
 }
 
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeRegisterTag(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jbyteArray path_bytes,
+    jbyteArray tag_bytes,
+    jint from_frame,
+    jint to_frame,
+    jint direction
+) {
+    if (path_bytes == nullptr || tag_bytes == nullptr) {
+        return -1;
+    }
+    const jsize path_len = env->GetArrayLength(path_bytes);
+    const jsize tag_len = env->GetArrayLength(tag_bytes);
+    if (path_len <= 0 || tag_len <= 0) {
+        return -1;
+    }
+    jbyte* path = env->GetByteArrayElements(path_bytes, nullptr);
+    jbyte* tag = env->GetByteArrayElements(tag_bytes, nullptr);
+    if (path == nullptr || tag == nullptr) {
+        if (path != nullptr) env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+        if (tag != nullptr) env->ReleaseByteArrayElements(tag_bytes, tag, JNI_ABORT);
+        return -1;
+    }
+    const int32_t rc = game_register_tag(
+        reinterpret_cast<const uint8_t*>(path),
+        static_cast<size_t>(path_len),
+        reinterpret_cast<const uint8_t*>(tag),
+        static_cast<size_t>(tag_len),
+        from_frame < 0 ? 0u : static_cast<uint32_t>(from_frame),
+        to_frame < 0 ? 0u : static_cast<uint32_t>(to_frame),
+        direction < 0 ? 0u : static_cast<uint32_t>(direction)
+    );
+    env->ReleaseByteArrayElements(tag_bytes, tag, JNI_ABORT);
+    env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+    if (check_trap(env, "game_register_tag")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeSaveLoad(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jbyteArray data_bytes
+) {
+    if (data_bytes == nullptr) {
+        return -1;
+    }
+    const jsize len = env->GetArrayLength(data_bytes);
+    if (len <= 0) {
+        return -1;
+    }
+    jbyte* ptr = env->GetByteArrayElements(data_bytes, nullptr);
+    if (ptr == nullptr) {
+        return -1;
+    }
+    const int32_t rc = game_save_load(
+        reinterpret_cast<const uint8_t*>(ptr),
+        static_cast<size_t>(len)
+    );
+    env->ReleaseByteArrayElements(data_bytes, ptr, JNI_ABORT);
+    if (check_trap(env, "game_save_load")) {
+        return -1;
+    }
+    return static_cast<jint>(rc);
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_blood2d_poc_BloodBridge_nativeSaveExport(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jbyteArray out_bytes
+) {
+    if (out_bytes == nullptr) {
+        return 0;
+    }
+    const jsize cap = env->GetArrayLength(out_bytes);
+    if (cap <= 0) {
+        return 0;
+    }
+    jbyte* ptr = env->GetByteArrayElements(out_bytes, nullptr);
+    if (ptr == nullptr) {
+        return 0;
+    }
+    const uint32_t written = game_save_export(
+        reinterpret_cast<uint8_t*>(ptr),
+        static_cast<size_t>(cap)
+    );
+    env->ReleaseByteArrayElements(out_bytes, ptr, written > 0 ? 0 : JNI_ABORT);
+    if (check_trap(env, "game_save_export")) {
+        return 0;
+    }
+    return static_cast<jint>(written);
+}
+
 JNIEXPORT void JNICALL
 Java_dev_blood2d_poc_BloodBridge_nativeSetSafeInsets(
     JNIEnv* env,

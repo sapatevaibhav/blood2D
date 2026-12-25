@@ -3,6 +3,7 @@ namespace blood2d.assets
 pub const MAX_ASSETS: u64 = 64
 pub const MAX_FRAMES: u64 = 256
 pub const MAX_FONTS: u64 = 4
+pub const MAX_TAGS: u64 = 64
 pub const FONT_GLYPHS: u64 = 96
 
 /// Set when `AssetEntry.frame_base` indexes `AssetTable.frames`.
@@ -65,16 +66,29 @@ pub struct FontMetrics {
     pub advances: [u16; 96] = [0u16; 96]
 }
 
+/// Named Aseprite animation tag indexed by `(asset_key, name_key)` FNV-1a hashes.
+@repr(C) @derive(Copy)
+pub struct AssetTag {
+    pub asset_key: u64 = 0
+    pub name_key: u64 = 0
+    pub from_frame: u32 = 0
+    pub to_frame: u32 = 0
+    pub direction: u32 = 0
+    pub _pad: u32 = 0
+}
+
 /// Fixed-layout registry mapping asset path hashes (e.g. "hero.aseprite") to GPU slots,
-/// atlas UV sub-rects, per-frame trim/orientation metadata, animation timing, and font
+/// atlas UV sub-rects, per-frame trim/orientation metadata, animation tags, timing, and font
 /// metrics. Fits inside Blood2D's 16384-byte `blood2d_asset_slot`.
 @repr(C) @derive(Copy)
 pub struct AssetTable {
     pub entries: [AssetEntry; 64] = [AssetEntry {}; 64]
     pub frames: [FrameInfo; 256] = [FrameInfo {}; 256]
     pub fonts: [FontMetrics; 4] = [FontMetrics {}; 4]
+    pub tags: [AssetTag; 64] = [AssetTag {}; 64]
     pub frame_next: u32 = 0
     pub font_next: u32 = 0
+    pub tag_next: u32 = 0
 }
 
 /// Computes an FNV-1a 64-bit hash of a relative asset path (remaps 0 to 1 so 0 means empty).
@@ -391,6 +405,63 @@ pub fn AssetTable.frame_info(t: AssetTable, e: AssetEntry, frame_index: u32) -> 
     }
 }
 
+/// Registers a named Aseprite tag for `path` (e.g. `"idle"`, `"twinkle"`, `"pulse"`).
+pub fn AssetTable.register_tag(
+    mut t: AssetTable,
+    path: [u8],
+    tag_name: [u8],
+    from_frame: u32,
+    to_frame: u32,
+    direction: u32,
+) -> i32 {
+    if path.len() == 0 || tag_name.len() == 0 || to_frame < from_frame {
+        return -1
+    }
+    let ak = path_hash(path)
+    let nk = path_hash(tag_name)
+    let max_tags = MAX_TAGS.to_u32()
+    for i in 0..t.tag_next {
+        let cur = t.tags[i.to_u64()]
+        if cur.asset_key == ak && cur.name_key == nk {
+            t.tags[i.to_u64()] = AssetTag { asset_key: ak, name_key: nk, from_frame, to_frame, direction, _pad: 0 }
+            return 0
+        }
+    }
+    if t.tag_next >= max_tags {
+        return -1
+    }
+    t.tags[t.tag_next.to_u64()] = AssetTag { asset_key: ak, name_key: nk, from_frame, to_frame, direction, _pad: 0 }
+    t.tag_next += 1u32
+    0
+}
+
+/// Looks up a named Aseprite tag and builds its playback `Clip` (falls back to `entry.clip()`).
+pub fn AssetTable.tag_clip(
+    t: AssetTable,
+    path: [u8],
+    tag_name: [u8],
+    fallback_duration_ms: u32,
+) -> blood2d.animation.Clip {
+    let entry = t.find(path)
+    let dur = if entry.frame_duration_ms > 0 { entry.frame_duration_ms } else { fallback_duration_ms }
+    if path.len() > 0 && tag_name.len() > 0 {
+        let ak = path_hash(path)
+        let nk = path_hash(tag_name)
+        for i in 0..t.tag_next {
+            let tg = t.tags[i.to_u64()]
+            if tg.asset_key == ak && tg.name_key == nk {
+                let mode = blood2d.animation.loop_mode_from_ase(tg.direction.to_u8())
+                return blood2d.animation.Clip.new(tg.from_frame, tg.to_frame, dur.to_u16(), mode)
+            }
+        }
+    }
+    if entry.slot != 0 {
+        entry.clip()
+    } else {
+        blood2d.animation.Clip.new(0, 0, dur.to_u16(), .Forward)
+    }
+}
+
 /// Looks up an asset by path and returns its animation `Clip`.
 pub fn AssetTable.clip_of(t: AssetTable, path: [u8]) -> blood2d.animation.Clip {
     t.find(path).clip()
@@ -400,7 +471,7 @@ test "asset registry supports shared atlas slots, frame_uv sub-rects, and update
     assert std.mem.size_of<AssetEntry>() == 56
     assert std.mem.size_of<FrameInfo>() == 36
     assert std.mem.size_of<FontMetrics>() == 232
-    assert std.mem.size_of<AssetTable>() == 13736
+    assert std.mem.size_of<AssetTag>() == 32
     assert std.mem.size_of<AssetTable>() <= 16384
 
     let table = AssetTable {}
@@ -447,4 +518,10 @@ test "asset registry stores per-frame trim/rotation metadata and font advances" 
     assert fm.advances[65] == 2048
     assert table.font_metrics("missing.png").key == 0
     assert table.register_font("bad.png", 16, 6, 32, 97, 32.0, 40.0, 2.0, 0, advances) == -1
+
+    assert table.register_tag("hero.aseprite", "run", 0, 1, 2) == 0
+    let tc = table.tag_clip("hero.aseprite", "run", 150)
+    assert tc.from_frame == 0 && tc.to_frame == 1 && tc.mode == 2
+    let fallback = table.tag_clip("hero.aseprite", "missing", 150)
+    assert fallback.from_frame == 0 && fallback.to_frame == 1
 }

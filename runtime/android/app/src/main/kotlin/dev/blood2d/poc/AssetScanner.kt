@@ -93,6 +93,12 @@ object AssetScanner {
                     )
                 }
             }
+            for (tg in a.tags) {
+                val trc = BloodBridge.registerTag(a.path, tg.name, tg.from, tg.to, tg.direction)
+                if (trc != 0) {
+                    Log.w(TAG, "Failed to register tag '${tg.name}' for '${a.path}' (rc=$trc)")
+                }
+            }
             totalFrames += a.frameCount
             done += 1
             onProgress?.invoke(done, totalSteps, a.path)

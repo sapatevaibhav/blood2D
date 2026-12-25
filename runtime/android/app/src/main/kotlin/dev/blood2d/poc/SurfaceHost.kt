@@ -65,6 +65,10 @@ class SurfaceHost(
     private var lastFrameNanos = 0L
     private var surfaceCount = 0
     private var assetLabel = "loading..."
+    private val saveFile = java.io.File(context.filesDir, "blood2d_save.bin")
+    private val saveTmpFile = java.io.File(context.filesDir, "blood2d_save.tmp")
+    private val saveBuf = ByteArray(BloodBridge.SAVE_MAX_BYTES)
+    private var saveLoaded = false
 
     private val vkFrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -126,10 +130,20 @@ class SurfaceHost(
         if (useVulkan) {
             vkRunning = false
             choreographer.removeFrameCallback(vkFrameCallback)
-            vkHandler?.post { if (bloodEntered.get() == true) BloodBridge.nativePause() }
+            vkHandler?.post {
+                if (bloodEntered.get() == true) {
+                    flushSaveData()
+                    BloodBridge.nativePause()
+                }
+            }
         } else {
             val g = glView ?: return
-            g.queueEvent { if (bloodEntered.get() == true) BloodBridge.nativePause() }
+            g.queueEvent {
+                if (bloodEntered.get() == true) {
+                    flushSaveData()
+                    BloodBridge.nativePause()
+                }
+            }
             g.onPause()
             renderer.onSurfaceLost()
         }
@@ -205,6 +219,7 @@ class SurfaceHost(
                         surfaceHeight = h
                         BloodBridge.nativeSetStressCount(stressSprites)
                         BloodBridge.nativeInit(w, h)
+                        loadSaveDataOnce()
                         pushSafeInsets()
                         BloodBridge.nativeResume()
                         lastFrameNanos = 0L
@@ -256,6 +271,7 @@ class SurfaceHost(
         surfaceHeight = height
         val rc = BloodBridge.nativeInit(width, height)
         if (rc != 0) throw IllegalStateException("game_init($width, $height) failed with rc=$rc")
+        loadSaveDataOnce()
         pushSafeInsets()
         renderer.onSurfaceChanged(width, height)
         Log.i(TAG, "onSurfaceChanged ${width}x${height} -> game_init rc=$rc")
@@ -359,8 +375,41 @@ class SurfaceHost(
         }
     }
 
+    private fun loadSaveDataOnce() {
+        if (saveLoaded) return
+        saveLoaded = true
+        if (!saveFile.exists()) return
+        try {
+            val bytes = saveFile.readBytes()
+            val rc = BloodBridge.nativeSaveLoad(bytes)
+            Log.i(TAG, "Save loaded (${bytes.size} bytes) -> rc=$rc")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to read save file: ${t.message}")
+        }
+    }
+
+    private fun flushSaveData() {
+        try {
+            val written = BloodBridge.nativeSaveExport(saveBuf)
+            if (written > 0) {
+                java.io.FileOutputStream(saveTmpFile).use { fos ->
+                    fos.write(saveBuf, 0, written)
+                    fos.fd.sync()
+                }
+                if (!saveTmpFile.renameTo(saveFile)) {
+                    saveTmpFile.copyTo(saveFile, overwrite = true)
+                    saveTmpFile.delete()
+                }
+                Log.i(TAG, "Save persisted ($written bytes -> ${saveFile.name})")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to persist save file: ${t.message}")
+        }
+    }
+
     private fun shutdownBlood() {
         if (bloodEntered.get() == true) {
+            flushSaveData()
             BloodBridge.nativeShutdown()
             BloodBridge.nativeThreadLeave()
             bloodEntered.remove()

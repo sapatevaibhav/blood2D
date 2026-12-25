@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 // Load generated/android.properties (emitted from package.blood + info.json) if present.
 val generatedProps = Properties().apply {
     val f = rootProject.file("../../generated/android.properties")
@@ -31,6 +37,7 @@ val bloodPresentMode = bloodProp("blood2d.presentMode", "mailbox").lowercase()
 val bloodDebugHud = bloodProp("blood2d.debugHud", "true").toBooleanStrictOrNull() ?: true
 val bloodOutputDir = file(bloodProp("blood2d.outputDir", rootProject.file("../../build/outputs").absolutePath))
 val bloodIconResDir = rootProject.file("../../build/android-res")
+val hasCustomIcon = File(bloodIconResDir, "mipmap-nodpi/blood2d_custom_icon.png").exists()
 
 require(bloodRenderer in setOf("vulkan", "gles3", "auto")) {
     "Invalid blood2d.renderer='$bloodRenderer' (expected vulkan, gles3, or auto)"
@@ -63,6 +70,7 @@ android {
 
         resValue("string", "app_name", bloodAppName)
         manifestPlaceholders["screenOrientation"] = bloodOrientation
+        manifestPlaceholders["appIcon"] = if (hasCustomIcon) "@mipmap/blood2d_custom_icon" else "@mipmap/ic_launcher"
 
         buildConfigField("String", "RENDERER_MODE", "\"$bloodRenderer\"")
         buildConfigField("boolean", "ENABLE_VULKAN", enableVulkan.toString())
@@ -105,7 +113,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            if (bloodIconResDir.exists()) {
+            if (hasCustomIcon) {
                 res.srcDir(bloodIconResDir)
             }
             if (enableVulkan) {
@@ -125,10 +133,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     externalNativeBuild {

@@ -38,7 +38,7 @@ vals = {
     "PRESENT_MODE": "mailbox",
     "ICON": "",
     "MIN_SDK": "28",
-    "DEBUG_HUD": "true",
+    "DEBUG_HUD": "false",
 }
 
 info_path = game_dir / "info.json"
@@ -122,8 +122,8 @@ if [[ -n "$ICON" ]]; then
     echo "ERROR: icon '$ICON' in info.json not found at $ICON_SRC" >&2
     exit 1
   fi
-  mkdir -p "$ROOT_DIR/build/android-res/mipmap-xxxhdpi"
-  cp "$ICON_SRC" "$ROOT_DIR/build/android-res/mipmap-xxxhdpi/ic_launcher.png"
+  mkdir -p "$ROOT_DIR/build/android-res/mipmap-nodpi"
+  cp "$ICON_SRC" "$ROOT_DIR/build/android-res/mipmap-nodpi/blood2d_custom_icon.png"
   echo "  icon:        $ICON"
 fi
 

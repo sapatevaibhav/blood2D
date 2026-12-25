@@ -1,6 +1,6 @@
 # Blood2D API & CLI Reference
 
-Pre-alpha reference matching **Blood `0.0.22`** and **C ABI v10**.
+Pre-alpha reference matching **Blood `0.0.22`** and **C ABI v11**.
 
 ## CLI (`tools/blood2d`)
 
@@ -32,7 +32,7 @@ Final deliverables export to `build/outputs/apk/` and `build/outputs/aab/`.
 | `present_mode` | `"mailbox"` | Vulkan present mode: `"mailbox"` or `"fifo"` (override via `BLOOD2D_PRESENT_MODE`) |
 | `icon` | *(default)* | Optional relative PNG path staged as `ic_launcher.png` |
 | `min_sdk` | `28` | Android API level (28+ floor required by Blood `android-arm64`) |
-| `debug_hud` | `true` | Toggle on-screen FPS/telemetry overlay |
+| `debug_hud` | `false` | Opt-in on-screen FPS/telemetry overlay (also suppresses `Blood2DPerf` logcat in release builds when `false`) |
 | `assets` | `{}` | Offline packer overrides: `max_atlas_size`, `power_of_two`, `trim`, `rotate`, `padding`, `extrude`, `fonts`, `audio_slots` |
 
 ### Release Signing (Environment Variables)

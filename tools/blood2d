@@ -167,6 +167,9 @@ Package {
             "game_register_asset",
             "game_register_frame",
             "game_register_font",
+            "game_register_tag",
+            "game_save_load",
+            "game_save_export",
             "game_decode_aseprite",
             "game_pause",
             "game_resume",
@@ -193,7 +196,7 @@ EOF
   cat > "$dir/game.blood" <<EOF
 namespace $pkg_name
 
-pub const ABI_VERSION: u32 = 10
+pub const ABI_VERSION: u32 = 11
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 
@@ -343,6 +346,17 @@ pub fn register_font(path: [u8], cols: u32, rows: u32, first_char: u32, char_cou
         rc
     }
 }
+@export("game_register_tag")
+pub fn register_tag(path: [u8], tag_name: [u8], from_frame: u32, to_frame: u32, direction: u32) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_tag(path, tag_name, from_frame, to_frame, direction)
+        store_assets(move table)
+        rc
+    }
+}
+@export("game_save_load") pub fn save_load(_src: [u8]) -> i32 { 0 }
+@export("game_save_export") pub fn save_export(mut _out: [u8]) -> u32 { 0u32 }
 @export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: blood2d.assets.AseInfo) -> i32 { -1 }
 @export("game_pause") pub fn pause() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 1; store_state(move s) } }
 @export("game_resume") pub fn resume() { provide { StateSlot, std.Unsafe } { let s = load_state(); s.paused = 0; store_state(move s) } }

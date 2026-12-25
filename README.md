@@ -27,18 +27,23 @@ No visual editor, no JavaScript runtime, no WebView, no third-party game engine 
 
 <table>
 <tr>
-<td width="33%" align="center" valign="top">
-  <img src="docs/assets/demo-hero-aseprite.png" width="230" alt="Blood2D running hero.aseprite decoded in Blood on Vulkan"><br>
+<td width="25%" align="center" valign="top">
+  <img src="docs/assets/demo-hero-aseprite.png" width="180" alt="Blood2D running hero.aseprite decoded in Blood on Vulkan"><br>
   <b>Native Aseprite</b><br>
   <code>hero.aseprite</code> zlib-decompressed inside Blood on Android, running at 120 FPS on Vulkan.
 </td>
-<td width="33%" align="center" valign="top">
-  <img src="docs/assets/demo-gem-catcher.png" width="230" alt="Gem Catcher sample game with smooth SDF text, rotated hazard shard, and 3 Aseprite sprites"><br>
+<td width="25%" align="center" valign="top">
+  <img src="docs/assets/demo-gem-catcher.png" width="180" alt="Gem Catcher sample game with smooth SDF text, rotated hazard shard, and 3 Aseprite sprites"><br>
   <b>Playable sample &amp; SDF UI</b><br>
   <code>gem-catcher</code> with 3 packed Aseprite sprites, rotated hazards, smooth SDF text, and safe-area HUD.
 </td>
-<td width="33%" align="center" valign="top">
-  <img src="docs/assets/demo-stress-1000.png" width="230" alt="1000 animated pixel-art sprites rendered in one batched draw call"><br>
+<td width="25%" align="center" valign="top">
+  <img src="docs/assets/demo-lane-runner.png" width="180" alt="Lane Runner multi-scene sample game with full-screen 3-lane track, progress HUD, and vector icons"><br>
+  <b>Multi-scene &amp; saves</b><br>
+  <code>lane-runner</code> with 6 scenes, 3 levels, tagged Aseprite clips, swipes, and persistent best scores.
+</td>
+<td width="25%" align="center" valign="top">
+  <img src="docs/assets/demo-stress-1000.png" width="180" alt="1000 animated pixel-art sprites rendered in one batched draw call"><br>
   <b>Batched sprites</b><br>
   1,000 animated sprites in 1 draw call (<code>0.41–0.95 ms</code> Vulkan CPU record+submit).
 </td>
@@ -100,7 +105,7 @@ blood2d init examples/my-game --name "My Game" --renderer vulkan
 }
 ```
 
-If `app_name` is omitted, it falls back to `package.blood`'s `name`. Setting `"renderer"` to `"vulkan"` (default), `"gles3"`, or `"auto"` compiles **only** the selected backend(s) via Gradle source sets and CMake `-DBLOOD2D_ENABLE_VULKAN`. Set `"debug_hud": false` to hide the FPS/telemetry overlay while keeping `Blood2DPerf` logcat output.
+If `app_name` is omitted, it falls back to `package.blood`'s `name`. Setting `"renderer"` to `"vulkan"` (default), `"gles3"`, or `"auto"` compiles **only** the selected backend(s) via Gradle source sets and CMake `-DBLOOD2D_ENABLE_VULKAN`. `"debug_hud"` defaults to `false` (no overlay, and no `Blood2DPerf` logcat spam in release builds); set `"debug_hud": true` to enable the FPS/telemetry overlay.
 
 Any `.ase`/`.aseprite` or image file (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.heif`, `.heic`) inside `assets/` is auto-discovered, shelf-packed into a power-of-two RGBA8 texture atlas on GPU slot `1` (with `1 px` edge extrusion; oversized textures spill to slots `2..31`), and registered by relative path + UV bounds in Blood's 64-entry `AssetTable` so game code looks up sprites by name (`assets.find("hero.aseprite")`) and draws them via `entry.frame_uv(idx)` in a single sprite batch. WAV files under `assets/sfx/` are auto-loaded into `AAudio`.
 

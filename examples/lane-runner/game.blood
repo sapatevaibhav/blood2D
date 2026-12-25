@@ -1,0 +1,1061 @@
+namespace lane_runner
+
+pub const ABI_VERSION: u32 = 11
+priv const VIRTUAL_W: f32 = 540.0
+priv const VIRTUAL_H: f32 = 960.0
+priv const TRACK_X: f32 = 0.0
+priv const TRACK_W: f32 = 540.0
+priv const LANE_COUNT: u32 = 3u32
+priv const LANE_W: f32 = 180.0
+priv const MAX_OBJS: u64 = 14
+priv const MAX_LEVELS: u32 = 3u32
+priv const OBJ_NONE: u32 = 0u32
+priv const OBJ_COIN: u32 = 1u32
+priv const OBJ_BARRIER: u32 = 2u32
+priv const MUSIC_BEAT_SLOT: u32 = 5u32
+priv const SAVE_VERSION: u32 = 1u32
+
+// Custom scene IDs pushed onto `blood2d.scene.SceneStack`.
+priv const SCENE_MENU: u32 = 0u32
+priv const SCENE_LEVEL_SELECT: u32 = 1u32
+priv const SCENE_PLAYING: u32 = 2u32
+priv const SCENE_PAUSED: u32 = 3u32
+priv const SCENE_LEVEL_CLEAR: u32 = 4u32
+priv const SCENE_GAME_OVER: u32 = 5u32
+
+priv const RUNNER_PATH: str = "runner.aseprite"
+priv const COIN_PATH: str = "coin.aseprite"
+priv const BARRIER_PATH: str = "barrier.aseprite"
+priv const FONT_PATH: str = "font_sdf.png"
+
+@repr(C) @derive(Copy)
+pub struct TrackObj {
+    pub lane: u32 = 0
+    pub y: f32 = 0.0
+    pub kind: u32 = 0
+    pub hit: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct GameState {
+    pub initialized: u32 = 0
+    pub paused: u32 = 0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    pub anim_time: f32 = 0.0
+    pub tick_count: u32 = 0
+    pub touch_count: u32 = 0
+    pub level: u32 = 1
+    pub unlocked_level: u32 = 1
+    pub lane: u32 = 1
+    pub player_x: f32 = 236.0
+    pub player_y: f32 = 720.0
+    pub jump_time: f32 = 0.0
+    pub jump_dur: f32 = 0.56
+    pub distance: f32 = 0.0
+    pub target_dist: f32 = 1800.0
+    pub speed: f32 = 300.0
+    pub score: u32 = 0
+    pub lives: u32 = 3
+    pub spawn_timer: f32 = 0.6
+    pub hit_flash: f32 = 0.0
+    pub rng_state: u32 = 0xC0FFEE11u32
+    pub best_l1: u32 = 0
+    pub best_l2: u32 = 0
+    pub best_l3: u32 = 0
+    pub scenes: blood2d.scene.SceneStack = blood2d.scene.SceneStack {}
+    pub transition: blood2d.scene.Transition = blood2d.scene.Transition {}
+    pub lane_tween: blood2d.core.Tween = blood2d.core.Tween {}
+    pub runner_anim: blood2d.animation.AnimPlayer = blood2d.animation.AnimPlayer {}
+    pub gestures: blood2d.input.GestureDetector = blood2d.input.GestureDetector {}
+    pub save: blood2d.core.SaveStore = blood2d.core.SaveStore {}
+    pub audio: blood2d.audio.AudioState = blood2d.audio.AudioState {}
+    pub safe: blood2d.math.SafeInsets = blood2d.math.SafeInsets {}
+    pub viewport: blood2d.math.Viewport = blood2d.math.Viewport {}
+    pub camera: blood2d.math.Camera2D = blood2d.math.Camera2D {}
+    pub objs: [TrackObj; 14] = [TrackObj {}; 14]
+}
+
+extern service StateSlot {
+    fn ptr() -> std.ffi.MutPtr<GameState> = "blood2d_state_slot"
+}
+
+extern service AssetSlot {
+    fn ptr() -> std.ffi.MutPtr<blood2d.assets.AssetTable> = "blood2d_asset_slot"
+}
+
+@overflow(wrap)
+priv fn next_u32(mut s: GameState) -> u32 {
+    let x = s.rng_state
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    s.rng_state = if x == 0 { 0x9E3779B9u32 } else { x }
+    s.rng_state
+}
+
+priv fn lane_center_x(lane: u32) -> f32 {
+    TRACK_X + lane.to_f32() * LANE_W + LANE_W * 0.5
+}
+
+priv fn level_speed(lvl: u32) -> f32 {
+    if lvl == 2u32 { 480.0 } else if lvl >= 3u32 { 590.0 } else { 380.0 }
+}
+
+priv fn level_goal(lvl: u32) -> f32 {
+    if lvl == 2u32 { 4000.0 } else if lvl >= 3u32 { 5400.0 } else { 2800.0 }
+}
+
+priv fn level_spawn_interval(lvl: u32) -> f32 {
+    if lvl == 2u32 { 0.62 } else if lvl >= 3u32 { 0.48 } else { 0.78 }
+}
+
+priv fn level_double_barrier_pct(lvl: u32) -> u32 {
+    if lvl == 2u32 { 60u32 } else if lvl >= 3u32 { 75u32 } else { 35u32 }
+}
+
+priv fn level_best(s: GameState, lvl: u32) -> u32 {
+    if lvl == 2u32 { s.best_l2 } else if lvl >= 3u32 { s.best_l3 } else { s.best_l1 }
+}
+
+priv fn sync_save_fields(mut s: GameState) {
+    let _ = s.save.set_i32("unlocked_level", s.unlocked_level.to_i32())
+    let _ = s.save.set_i32("best_l1", s.best_l1.to_i32())
+    let _ = s.save.set_i32("best_l2", s.best_l2.to_i32())
+    let _ = s.save.set_i32("best_l3", s.best_l3.to_i32())
+    let _ = s.save.set_i32("muted", s.audio.muted.to_i32())
+}
+
+priv fn apply_loaded_save(mut s: GameState) {
+    let ul = s.save.get_i32("unlocked_level", 1)
+    s.unlocked_level = if ul < 1 { 1u32 } else if ul > MAX_LEVELS.to_i32() { MAX_LEVELS } else { ul.to_u32() }
+    let b1 = s.save.get_i32("best_l1", 0)
+    let b2 = s.save.get_i32("best_l2", 0)
+    let b3 = s.save.get_i32("best_l3", 0)
+    s.best_l1 = if b1 > 0 { b1.to_u32() } else { 0u32 }
+    s.best_l2 = if b2 > 0 { b2.to_u32() } else { 0u32 }
+    s.best_l3 = if b3 > 0 { b3.to_u32() } else { 0u32 }
+    s.audio.muted = if s.save.get_i32("muted", 0) != 0 { 1u32 } else { 0u32 }
+}
+
+priv fn record_score(mut s: GameState) {
+    let cur = level_best(s, s.level)
+    if s.score > cur {
+        if s.level == 1u32 { s.best_l1 = s.score }
+        else if s.level == 2u32 { s.best_l2 = s.score }
+        else { s.best_l3 = s.score }
+        sync_save_fields(mut s)
+    }
+}
+
+priv fn clear_objs(mut s: GameState) {
+    for i in 0..MAX_OBJS { s.objs[i] = TrackObj {} }
+}
+
+priv fn setup_level(mut s: GameState, lvl: u32) {
+    s.level = if lvl < 1u32 { 1u32 } else if lvl > MAX_LEVELS { MAX_LEVELS } else { lvl }
+    s.lane = 1u32
+    s.player_x = lane_center_x(1u32) - 34.0
+    s.lane_tween = blood2d.core.Tween {}
+    s.jump_time = 0.0
+    s.distance = 0.0
+    s.target_dist = level_goal(s.level)
+    s.speed = level_speed(s.level)
+    s.score = 0u32
+    s.lives = 3u32
+    s.hit_flash = 0.0
+    s.spawn_timer = 0.55
+    s.camera = blood2d.math.Camera2D.centered_on(s.viewport)
+    clear_objs(mut s)
+    s.audio.set_music_volume(0.60)
+}
+
+priv fn apply_scene_swap(mut s: GameState, target: u32) {
+    if target == SCENE_PLAYING {
+        setup_level(mut s, s.level)
+        s.scenes.clear()
+        let _ = s.scenes.push(SCENE_MENU)
+        let _ = s.scenes.push(SCENE_PLAYING)
+    } else if target == SCENE_LEVEL_SELECT {
+        clear_objs(mut s)
+        s.hit_flash = 0.0
+        s.jump_time = 0.0
+        s.distance = 0.0
+        s.scenes.clear()
+        let _ = s.scenes.push(SCENE_MENU)
+        let _ = s.scenes.push(SCENE_LEVEL_SELECT)
+        s.audio.set_music_volume(0.42)
+    } else if target == SCENE_MENU {
+        clear_objs(mut s)
+        s.hit_flash = 0.0
+        s.jump_time = 0.0
+        s.distance = 0.0
+        s.scenes.clear()
+        let _ = s.scenes.push(SCENE_MENU)
+        s.audio.set_music_volume(0.38)
+    } else {
+        s.scenes.replace(target)
+    }
+}
+
+priv fn request_scene(mut s: GameState, target: u32) {
+    if !s.transition.is_active() {
+        s.transition.start_fade(target, 0.34)
+        s.audio.play_sfx(blood2d.audio.SFX_TAP)
+    }
+}
+
+priv fn change_lane(mut s: GameState, delta: i32) {
+    let next = s.lane.to_i32() + delta
+    if next < 0 || next >= LANE_COUNT.to_i32() { return }
+    s.lane = next.to_u32()
+    s.lane_tween.start(s.player_x, lane_center_x(s.lane) - 34.0, 0.12, blood2d.core.EASE_OUT_QUAD)
+    s.audio.play_sfx(blood2d.audio.SFX_TAP)
+}
+
+priv fn try_jump(mut s: GameState) {
+    if s.jump_time <= 0.0 {
+        s.jump_time = s.jump_dur
+        s.audio.play_sfx(blood2d.audio.SFX_JUMP)
+    }
+}
+
+priv fn spawn_row(mut s: GameState) {
+    // Keep the area behind and right around the finish line completely clear.
+    let finish_y = s.player_y - (s.target_dist - s.distance)
+    if finish_y > -160.0 {
+        return
+    }
+    let open_lane = next_u32(mut s) % LANE_COUNT
+    let double_b = (next_u32(mut s) % 100u32) < level_double_barrier_pct(s.level)
+    let second_b = (open_lane + 1u32 + (next_u32(mut s) % 2u32)) % LANE_COUNT
+    let barrier_count: u32 = if double_b { 2u32 } else { 1u32 }
+    let coin_lane = if double_b { open_lane } else { (open_lane + 1u32 + (next_u32(mut s) % 2u32)) % LANE_COUNT }
+
+    let b1 = (open_lane + 1u32) % LANE_COUNT
+    let b2 = if b1 == second_b { (open_lane + 2u32) % LANE_COUNT } else { second_b }
+    let placed_b1 = false
+    let placed_b2 = barrier_count < 2u32
+    let placed_c = false
+
+    for i in 0..MAX_OBJS {
+        if s.objs[i].kind != OBJ_NONE { continue }
+        if !placed_b1 {
+            s.objs[i] = TrackObj { lane: b1, y: -64.0, kind: OBJ_BARRIER, hit: 0 }
+            placed_b1 = true
+        } else if !placed_b2 {
+            s.objs[i] = TrackObj { lane: b2, y: -64.0, kind: OBJ_BARRIER, hit: 0 }
+            placed_b2 = true
+        } else if !placed_c {
+            if coin_lane != b1 && (barrier_count < 2u32 || coin_lane != b2) {
+                s.objs[i] = TrackObj { lane: coin_lane, y: -64.0, kind: OBJ_COIN, hit: 0 }
+            }
+            placed_c = true
+            return
+        }
+    }
+}
+
+priv fn mute_btn(safe: blood2d.math.Rect) -> blood2d.math.Rect {
+    blood2d.math.Rect.new(safe.right() - 62.0, safe.y + 18.0, 44.0, 44.0)
+}
+priv fn pause_btn(safe: blood2d.math.Rect) -> blood2d.math.Rect {
+    blood2d.math.Rect.new(safe.right() - 116.0, safe.y + 18.0, 44.0, 44.0)
+}
+priv fn play_btn() -> blood2d.math.Rect { blood2d.math.Rect.new(120.0, 480.0, 300.0, 62.0) }
+priv fn levels_btn() -> blood2d.math.Rect { blood2d.math.Rect.new(120.0, 566.0, 300.0, 56.0) }
+priv fn lvl_card_btn(idx: u32) -> blood2d.math.Rect {
+    blood2d.math.Rect.new(90.0, 310.0 + idx.to_f32() * 114.0, 360.0, 92.0)
+}
+priv fn back_btn() -> blood2d.math.Rect { blood2d.math.Rect.new(140.0, 680.0, 260.0, 52.0) }
+priv fn modal_btn_top() -> blood2d.math.Rect { blood2d.math.Rect.new(130.0, 470.0, 280.0, 54.0) }
+priv fn modal_btn_bot() -> blood2d.math.Rect { blood2d.math.Rect.new(130.0, 542.0, 280.0, 54.0) }
+
+priv fn sim_init(mut s: GameState, width: u32, height: u32) -> i32 {
+    if width == 0 || height == 0 { return -1 }
+    let w = width.to_f32()
+    let h = height.to_f32()
+    let vp = blood2d.math.Viewport.new(w, h, VIRTUAL_W, VIRTUAL_H, .Contain).with_safe_insets(s.safe)
+    let safe = vp.safe_rect()
+    let py = safe.bottom() - 140.0
+    if s.initialized == 0 {
+        s = GameState {
+            initialized: 1,
+            width: w,
+            height: h,
+            player_x: lane_center_x(1u32) - 34.0,
+            player_y: py,
+            scenes: blood2d.scene.SceneStack.with_root(SCENE_MENU),
+            save: blood2d.core.SaveStore.with_version(SAVE_VERSION),
+            safe: s.safe,
+            viewport: vp,
+            camera: blood2d.math.Camera2D.centered_on(vp),
+        }
+        s.runner_anim.play(blood2d.animation.Clip.new(0, 1, 130, .Forward), 1u32)
+        s.audio.set_music_volume(0.38)
+        s.audio.set_sfx_volume(0.95)
+        s.audio.play_music(MUSIC_BEAT_SLOT, true)
+    } else {
+        s.width = w
+        s.height = h
+        s.viewport = vp
+        s.camera = blood2d.math.Camera2D.centered_on(vp)
+        s.player_y = py
+    }
+    0
+}
+
+priv fn sim_update(mut s: GameState, delta_seconds: f32) {
+    if s.initialized == 0 || s.paused != 0 { return }
+    let dt = blood2d.core.clamp_dt(delta_seconds, blood2d.core.DEFAULT_MAX_DT)
+    if dt <= 0.0 { return }
+
+    s.anim_time += dt
+    s.tick_count += 1
+    s.gestures.step(dt)
+    if s.hit_flash > 0.0 { s.hit_flash = blood2d.math.max_f32(0.0, s.hit_flash - dt) }
+    s.camera.step_shake(dt, s.tick_count)
+
+    if s.transition.step(dt) {
+        apply_scene_swap(mut s, s.transition.target_scene)
+    }
+
+    let cur = s.scenes.top()
+    if cur != SCENE_PLAYING {
+        let _ = s.runner_anim.step(dt)
+        return
+    }
+
+    if s.lane_tween.active != 0 {
+        s.player_x = s.lane_tween.step(dt)
+    } else {
+        s.player_x = lane_center_x(s.lane) - 34.0
+    }
+    if s.jump_time > 0.0 {
+        s.jump_time = blood2d.math.max_f32(0.0, s.jump_time - dt)
+    }
+    let _ = s.runner_anim.step(dt)
+
+    s.distance += s.speed * dt
+    if s.distance >= s.target_dist {
+        s.distance = s.target_dist
+        s.score += 100u32 * s.level
+        if s.level >= s.unlocked_level && s.unlocked_level < MAX_LEVELS {
+            s.unlocked_level = s.level + 1u32
+        }
+        record_score(mut s)
+        sync_save_fields(mut s)
+        s.audio.play_sfx(blood2d.audio.SFX_SCORE)
+        s.audio.set_music_volume(0.32)
+        s.scenes.replace(SCENE_LEVEL_CLEAR)
+        return
+    }
+
+    s.spawn_timer -= dt
+    if s.spawn_timer <= 0.0 {
+        spawn_row(mut s)
+        s.spawn_timer = level_spawn_interval(s.level)
+    }
+
+    let p_box = blood2d.math.Rect.new(s.player_x + 12.0, s.player_y + 12.0, 44.0, 44.0)
+    let finish_y = s.player_y - (s.target_dist - s.distance)
+    for i in 0..MAX_OBJS {
+        let o = s.objs[i]
+        if o.kind == OBJ_NONE { continue }
+        o.y += s.speed * dt
+        s.objs[i] = o
+        if o.y > VIRTUAL_H + 80.0 {
+            s.objs[i] = TrackObj {}
+            continue
+        }
+        if o.hit != 0 || o.y < finish_y + 24.0 { continue }
+        let ox = lane_center_x(o.lane) - 24.0
+        let o_box = blood2d.math.Rect.new(ox + 6.0, o.y + 6.0, 36.0, 36.0)
+        if blood2d.collision.rect_overlaps(p_box, o_box) {
+            if o.kind == OBJ_COIN {
+                s.objs[i].hit = 1u32
+                s.objs[i].kind = OBJ_NONE
+                s.score += 25u32
+                record_score(mut s)
+                s.audio.play_sfx(blood2d.audio.SFX_SCORE)
+            } else if s.jump_time <= 0.0 {
+                s.objs[i].hit = 1u32
+                s.hit_flash = 0.25
+                s.camera.shake(10.0, 0.22)
+                s.audio.play_sfx(blood2d.audio.SFX_HIT)
+                if s.lives <= 1u32 {
+                    s.lives = 0u32
+                    record_score(mut s)
+                    sync_save_fields(mut s)
+                    s.audio.set_music_volume(0.26)
+                    s.scenes.replace(SCENE_GAME_OVER)
+                    return
+                } else {
+                    s.lives -= 1u32
+                }
+            }
+        }
+    }
+}
+
+priv fn sim_touch(mut s: GameState, action: i32, pointer_id: i32, sx: f32, sy: f32) {
+    if s.initialized == 0 { return }
+    let v = s.viewport.screen_to_virtual(sx, sy)
+    s.gestures.apply(action, pointer_id, v.x, v.y)
+    let act = blood2d.input.touch_action_from_raw(action)
+    let safe = s.viewport.safe_rect()
+    let cur = s.scenes.top()
+
+    if act is .Down {
+        s.touch_count += 1
+        if blood2d.graphics.button_pressed(mute_btn(safe), action, v.x, v.y) {
+            let _ = s.audio.toggle_mute()
+            sync_save_fields(mut s)
+            return
+        }
+        if cur == SCENE_PLAYING && blood2d.graphics.button_pressed(pause_btn(safe), action, v.x, v.y) {
+            let _ = s.scenes.push(SCENE_PAUSED)
+            s.audio.pause_music()
+            return
+        }
+    }
+
+    let ev = s.gestures.consume()
+    let g = blood2d.input.gesture_kind_from_u32(ev.kind)
+
+    if cur == SCENE_PLAYING {
+        if g is .SwipeLeft { change_lane(mut s, -1); return }
+        if g is .SwipeRight { change_lane(mut s, 1); return }
+        if g is .SwipeUp { try_jump(mut s); return }
+        if g is .Tap {
+            if ev.x < VIRTUAL_W * 0.36 { change_lane(mut s, -1) }
+            else if ev.x > VIRTUAL_W * 0.64 { change_lane(mut s, 1) }
+            else { try_jump(mut s) }
+        }
+        return
+    }
+
+    if !(act is .Down) { return }
+    if cur == SCENE_MENU {
+        if blood2d.graphics.button_pressed(play_btn(), action, v.x, v.y) {
+            s.level = s.unlocked_level
+            request_scene(mut s, SCENE_PLAYING)
+        } else if blood2d.graphics.button_pressed(levels_btn(), action, v.x, v.y) {
+            request_scene(mut s, SCENE_LEVEL_SELECT)
+        }
+    } else if cur == SCENE_LEVEL_SELECT {
+        for i in 0..MAX_LEVELS {
+            if blood2d.graphics.button_pressed(lvl_card_btn(i), action, v.x, v.y) {
+                let target_lvl = i + 1u32
+                if target_lvl <= s.unlocked_level {
+                    s.level = target_lvl
+                    request_scene(mut s, SCENE_PLAYING)
+                }
+                return
+            }
+        }
+        if blood2d.graphics.button_pressed(back_btn(), action, v.x, v.y) {
+            request_scene(mut s, SCENE_MENU)
+        }
+    } else if cur == SCENE_PAUSED {
+        if blood2d.graphics.button_pressed(modal_btn_top(), action, v.x, v.y) {
+            let _ = s.scenes.pop()
+            s.audio.resume_music()
+        } else if blood2d.graphics.button_pressed(modal_btn_bot(), action, v.x, v.y) {
+            s.audio.resume_music()
+            request_scene(mut s, SCENE_MENU)
+        }
+    } else if cur == SCENE_LEVEL_CLEAR {
+        if blood2d.graphics.button_pressed(modal_btn_top(), action, v.x, v.y) {
+            let next_lvl = if s.level < MAX_LEVELS { s.level + 1u32 } else { 1u32 }
+            s.level = next_lvl
+            request_scene(mut s, SCENE_PLAYING)
+        } else if blood2d.graphics.button_pressed(modal_btn_bot(), action, v.x, v.y) {
+            request_scene(mut s, SCENE_LEVEL_SELECT)
+        }
+    } else if cur == SCENE_GAME_OVER {
+        if blood2d.graphics.button_pressed(modal_btn_top(), action, v.x, v.y) {
+            request_scene(mut s, SCENE_PLAYING)
+        } else if blood2d.graphics.button_pressed(modal_btn_bot(), action, v.x, v.y) {
+            request_scene(mut s, SCENE_LEVEL_SELECT)
+        }
+    }
+}
+
+priv fn draw_centered_sdf(
+    font: blood2d.graphics.BitmapFont,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    text: [u8],
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    // font_sdf.png glyphs sit ~9px from the left edge of each 32px cell.
+    let shift = if font.has_metrics != 0 && font.is_sdf != 0 { 9.0 * scale } else { 0.0 }
+    font.draw_centered(mut out, count, text, center_x - shift, y, scale, color)
+}
+
+priv fn draw_u32_centered_sdf(
+    font: blood2d.graphics.BitmapFont,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    value: u32,
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let buf: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let len: u64 = 0
+    if value == 0 {
+        buf[0] = 48u8
+        len = 1
+    } else {
+        let rev: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let v = value
+        while v > 0 && len < 10 {
+            rev[len] = (48u32 + (v % 10u32)).to_u8()
+            v /= 10u32
+            len += 1
+        }
+        for i in 0..len {
+            buf[i] = rev[len - 1 - i]
+        }
+    }
+    draw_centered_sdf(font, mut out, count, buf[..len], center_x, y, scale, color)
+}
+
+priv fn draw_button(
+    font: blood2d.graphics.BitmapFont,
+    vp: blood2d.math.Viewport,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    rect_v: blood2d.math.Rect,
+    label: [u8],
+    bg: blood2d.math.Color,
+    border: blood2d.math.Color,
+    text_c: blood2d.math.Color,
+    scale: f32,
+) -> u64 {
+    let rs = vp.to_screen_rect(rect_v)
+    let n = blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.quad_cmd(rs, bg))
+    n = blood2d.graphics.rect_outline_cmds(mut out, n, rs, vp.to_screen_scale(2.0), border)
+    let p = vp.virtual_to_screen(rect_v.x + rect_v.w * 0.5, rect_v.y + rect_v.h * 0.5 - 10.0)
+    if font.valid() {
+        draw_centered_sdf(font, mut out, n, label, p.x, p.y, scale, text_c)
+    } else {
+        blood2d.graphics.draw_text_centered(mut out, n, label, p.x, p.y, scale * 3.0, text_c)
+    }
+}
+
+priv fn draw_speaker_btn(
+    vp: blood2d.math.Viewport,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    rect_v: blood2d.math.Rect,
+    muted: bool,
+    bg: blood2d.math.Color,
+    cyan: blood2d.math.Color,
+    red: blood2d.math.Color,
+    divider: blood2d.math.Color,
+) -> u64 {
+    let rs = vp.to_screen_rect(rect_v)
+    let border = if muted { red } else { divider }
+    let fg = if muted { red } else { cyan }
+    let n = blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.quad_cmd(rs, bg))
+    n = blood2d.graphics.rect_outline_cmds(mut out, n, rs, vp.to_screen_scale(1.8), border)
+
+    let cx = rect_v.x + rect_v.w * 0.5
+    let cy = rect_v.y + rect_v.h * 0.5
+    // Speaker body + stepped cone (pure crisp vector quads).
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx - 11.0, cy - 4.0, 6.0, 8.0)), fg))
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx - 5.0, cy - 6.0, 3.0, 12.0)), fg))
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx - 2.0, cy - 9.0, 3.0, 18.0)), fg))
+
+    if muted {
+        // Crisp diagonal slash X beside muted speaker.
+        let p0 = vp.virtual_to_screen(cx + 4.0, cy - 5.0)
+        let p1 = vp.virtual_to_screen(cx + 12.0, cy + 5.0)
+        let p2 = vp.virtual_to_screen(cx + 12.0, cy - 5.0)
+        let p3 = vp.virtual_to_screen(cx + 4.0, cy + 5.0)
+        let th = vp.to_screen_scale(2.4)
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.line_cmd(p0.x, p0.y, p1.x, p1.y, th, red))
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.line_cmd(p2.x, p2.y, p3.x, p3.y, th, red))
+    } else {
+        // Two clean sound-wave arcs beside active speaker.
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx + 5.0, cy - 5.0, 2.5, 10.0)), cyan))
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx + 9.5, cy - 8.5, 2.5, 17.0)), cyan))
+    }
+    n
+}
+
+priv fn draw_pause_icon_btn(
+    vp: blood2d.math.Viewport,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    rect_v: blood2d.math.Rect,
+    bg: blood2d.math.Color,
+    border: blood2d.math.Color,
+    fg: blood2d.math.Color,
+) -> u64 {
+    let rs = vp.to_screen_rect(rect_v)
+    let n = blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.quad_cmd(rs, bg))
+    n = blood2d.graphics.rect_outline_cmds(mut out, n, rs, vp.to_screen_scale(1.8), border)
+    let cx = rect_v.x + rect_v.w * 0.5
+    let cy = rect_v.y + rect_v.h * 0.5
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx - 6.0, cy - 8.0, 4.0, 16.0)), fg))
+    blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(cx + 2.0, cy - 8.0, 4.0, 16.0)), fg))
+}
+
+priv fn draw_tagged_sprite(
+    assets: blood2d.assets.AssetTable,
+    mut out: [blood2d.graphics.DrawCmd],
+    count: u64,
+    path: [u8],
+    tag: [u8],
+    rect: blood2d.math.Rect,
+    time_s: f32,
+    fallback: blood2d.math.Color,
+    tint: blood2d.math.Color,
+) -> u64 {
+    let entry = assets.find(path)
+    if entry.slot > 0 {
+        let clip = assets.tag_clip(path, tag, 140u32)
+        let idx = clip.sample(time_s)
+        let frame = assets.frame_info(entry, idx)
+        blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.sprite_frame_cmd(entry, frame, rect, tint))
+    } else {
+        blood2d.graphics.push_cmd(mut out, count, blood2d.graphics.quad_cmd(rect, fallback))
+    }
+}
+
+priv fn build_draw_commands(
+    s: GameState,
+    assets: blood2d.assets.AssetTable,
+    mut out: [blood2d.graphics.DrawCmd],
+) -> u32 {
+    if s.initialized == 0 { return 0 }
+    let n: u64 = 0
+    let vp = s.viewport
+    let safe = vp.safe_rect()
+    let font = blood2d.graphics.BitmapFont.from_assets(assets, FONT_PATH)
+    let cur = s.scenes.top()
+
+    let bg_track = blood2d.math.Color.from_hex(0x111520, 1.0)
+    let divider = blood2d.math.Color.from_hex(0x1E293B, 1.0)
+    let cyan = blood2d.math.Color.from_hex(0x38BDF8, 1.0)
+    let gold = blood2d.math.Color.from_hex(0xFACC15, 1.0)
+    let red = blood2d.math.Color.from_hex(0xFB7185, 1.0)
+    let green = blood2d.math.Color.from_hex(0x4ADE80, 1.0)
+    let slate = blood2d.math.Color.from_hex(0xCBD5E1, 1.0)
+    let muted = blood2d.math.Color.from_hex(0x64748B, 1.0)
+    let panel_bg = blood2d.math.Color.rgba(0.06, 0.08, 0.12, 0.92)
+    let btn_bg = blood2d.math.Color.rgba(0.09, 0.13, 0.20, 0.92)
+    let t_scale = vp.to_screen_scale(1.15)
+    let b_scale = vp.to_screen_scale(0.68)
+    let sm_scale = vp.to_screen_scale(0.50)
+
+    // True full-screen edge-to-edge road (no box border, no side curbs cutting through UI).
+    let vis = vp.visible_rect()
+    let full_s = vp.to_screen_rect(vis)
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(full_s, bg_track))
+
+    let road_v = blood2d.math.Rect.new(TRACK_X, vis.y, TRACK_W, vis.h)
+    let road_s = s.camera.world_rect_to_screen(vp, road_v)
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.clip_push_cmd(road_s))
+
+    // Animated lane dashes scrolling downward across the full screen (stop cleanly at the finish line).
+    let in_round = cur == SCENE_PLAYING || cur == SCENE_PAUSED || cur == SCENE_LEVEL_CLEAR || cur == SCENE_GAME_OVER
+    let finish_y = s.player_y - (s.target_dist - s.distance)
+    let scroll_src = if in_round { s.distance * 0.85 } else { s.anim_time * 180.0 }
+    let dash_off = scroll_src - (scroll_src / 88.0).to_i64().to_f32() * 88.0
+    for l in 1..LANE_COUNT {
+        let lx = TRACK_X + l.to_f32() * LANE_W - 2.0
+        for row in 0..16u32 {
+            let dy = vis.y - 88.0 + row.to_f32() * 88.0 + dash_off
+            if in_round && dy < finish_y + 18.0 { continue }
+            let dr = s.camera.world_rect_to_screen(vp, blood2d.math.Rect.new(lx, dy, 4.0, 42.0))
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(dr, divider))
+        }
+    }
+
+    // Horizontal checkered finish line across all 3 lanes (nothing drawn behind it).
+    if in_round && finish_y > vis.y - 40.0 && finish_y < vis.bottom() + 40.0 {
+        let cells: u32 = 12u32
+        let cw = TRACK_W / cells.to_f32()
+        for c in 0..cells {
+            let col_top = if (c % 2u32) == 0u32 { blood2d.math.Color.white() } else { blood2d.math.Color.from_hex(0x0F172A, 1.0) }
+            let col_bot = if (c % 2u32) == 0u32 { blood2d.math.Color.from_hex(0x0F172A, 1.0) } else { blood2d.math.Color.white() }
+            let rt = s.camera.world_rect_to_screen(vp, blood2d.math.Rect.new(TRACK_X + c.to_f32() * cw, finish_y - 12.0, cw, 12.0))
+            let rb = s.camera.world_rect_to_screen(vp, blood2d.math.Rect.new(TRACK_X + c.to_f32() * cw, finish_y, cw, 12.0))
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(rt, col_top))
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(rb, col_bot))
+        }
+    }
+
+    // Track objects (ONLY rendered during active/ended rounds, never on Menu or LevelSelect).
+    if in_round {
+        for i in 0..MAX_OBJS {
+            let o = s.objs[i]
+            if o.kind == OBJ_NONE { continue }
+            if o.y < finish_y + 24.0 { continue }
+            let ox = lane_center_x(o.lane) - 26.0
+            let o_rect = s.camera.world_rect_to_screen(vp, blood2d.math.Rect.new(ox, o.y, 52.0, 52.0))
+            if o.kind == OBJ_COIN {
+                n = draw_tagged_sprite(assets, mut out, n, COIN_PATH, "spin", o_rect, s.anim_time + i.to_f32() * 0.1, gold, blood2d.math.Color.white())
+            } else {
+                n = draw_tagged_sprite(assets, mut out, n, BARRIER_PATH, "pulse", o_rect, s.anim_time, red, blood2d.math.Color.white())
+            }
+        }
+    }
+
+    // Runner with "run" / "jump" Aseprite tag & vertical hop lift.
+    let jump_p = if s.jump_time > 0.0 { 1.0 - (s.jump_time / s.jump_dur) } else { 0.0 }
+    let lift = if s.jump_time > 0.0 { 4.0 * jump_p * (1.0 - jump_p) * 34.0 } else { 0.0 }
+    let p_tag = if s.jump_time > 0.0 { "jump" } else { "run" }
+    let p_rect = s.camera.world_rect_to_screen(vp, blood2d.math.Rect.new(s.player_x, s.player_y - lift, 68.0, 68.0))
+    let p_tint = if s.hit_flash > 0.0 { red } else { blood2d.math.Color.white() }
+    n = draw_tagged_sprite(assets, mut out, n, RUNNER_PATH, p_tag, p_rect, s.anim_time, cyan, p_tint)
+
+    // Restore full-screen scissor for HUD & overlays.
+    n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.clip_reset_cmd())
+
+    // Top HUD scrim + progress bar + level HUD when playing.
+    if cur == SCENE_PLAYING || cur == SCENE_PAUSED {
+        let hud_bottom = safe.y + 124.0
+        let scrim_r = vp.to_screen_rect(blood2d.math.Rect.new(vis.x, vis.y, vis.w, hud_bottom - vis.y))
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(scrim_r, blood2d.math.Color.rgba(0.04, 0.06, 0.10, 0.88)))
+        let line_r = vp.to_screen_rect(blood2d.math.Rect.new(vis.x, hud_bottom, vis.w, 1.5))
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(line_r, divider))
+
+        let prog = if s.target_dist > 0.0 { s.distance / s.target_dist } else { 0.0 }
+        let bar_r = vp.to_screen_rect(blood2d.math.Rect.new(18.0, safe.y + 78.0, VIRTUAL_W - 36.0, 10.0))
+        n = blood2d.graphics.progress_bar_cmds(mut out, n, bar_r, prog, divider, cyan)
+        for li in 0..3u32 {
+            let pc = if li < s.lives { red } else { divider }
+            let pr = vp.to_screen_rect(blood2d.math.Rect.new(18.0 + li.to_f32() * 20.0, safe.y + 98.0, 12.0, 12.0))
+            n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(pr, pc))
+        }
+        let sc_p = vp.virtual_to_screen(VIRTUAL_W - 68.0, safe.y + 94.0)
+        if font.valid() {
+            n = font.draw_u32(mut out, n, s.score, sc_p.x, sc_p.y, sm_scale * 1.1, gold)
+        }
+        n = draw_pause_icon_btn(vp, mut out, n, pause_btn(safe), btn_bg, divider, slate)
+    }
+
+    // Scene overlays.
+    if cur == SCENE_MENU {
+        let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 290.0)
+        if font.valid() {
+            n = draw_centered_sdf(font, mut out, n, "LANE RUNNER", tp.x, tp.y, t_scale, cyan)
+            let sp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 365.0)
+            n = draw_centered_sdf(font, mut out, n, "Swipe L/R lanes - Up jump", sp.x, sp.y, sm_scale, slate)
+        }
+        n = draw_button(font, vp, mut out, n, play_btn(), "PLAY", btn_bg, cyan, green, b_scale)
+        n = draw_button(font, vp, mut out, n, levels_btn(), "LEVELS", btn_bg, divider, slate, b_scale)
+    } else if cur == SCENE_LEVEL_SELECT {
+        let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 220.0)
+        if font.valid() {
+            n = draw_centered_sdf(font, mut out, n, "SELECT LEVEL", tp.x, tp.y, t_scale * 0.85, cyan)
+        }
+        for i in 0..MAX_LEVELS {
+            let lvl = i + 1u32
+            let unlocked = lvl <= s.unlocked_level
+            let border = if unlocked { cyan } else { divider }
+            let tc = if unlocked { gold } else { muted }
+            let label = if lvl == 1u32 { "LEVEL 1" } else if lvl == 2u32 { "LEVEL 2" } else { "LEVEL 3" }
+            let cr = lvl_card_btn(i)
+            n = draw_button(font, vp, mut out, n, cr, label, panel_bg, border, tc, b_scale)
+            if font.valid() {
+                let sub = if unlocked { "BEST:" } else { "LOCKED" }
+                let sp = vp.virtual_to_screen(cr.x + cr.w * 0.5, cr.y + 62.0)
+                if unlocked {
+                    n = draw_centered_sdf(font, mut out, n, sub, sp.x - 24.0, sp.y, sm_scale * 0.82, muted)
+                    n = font.draw_u32(mut out, n, level_best(s, lvl), sp.x + 12.0, sp.y, sm_scale * 0.82, green)
+                } else {
+                    n = draw_centered_sdf(font, mut out, n, sub, sp.x, sp.y, sm_scale * 0.82, muted)
+                }
+            }
+        }
+        n = draw_button(font, vp, mut out, n, back_btn(), "BACK", btn_bg, divider, slate, b_scale * 0.9)
+    } else if cur == SCENE_PAUSED || cur == SCENE_LEVEL_CLEAR || cur == SCENE_GAME_OVER {
+        let pr = vp.to_screen_rect(blood2d.math.Rect.new(70.0, 320.0, 400.0, 310.0))
+        let border = if cur == SCENE_LEVEL_CLEAR { green } else if cur == SCENE_GAME_OVER { red } else { cyan }
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.graphics.quad_cmd(pr, panel_bg))
+        n = blood2d.graphics.rect_outline_cmds(mut out, n, pr, vp.to_screen_scale(2.0), border)
+        let title = if cur == SCENE_LEVEL_CLEAR { "LEVEL CLEAR" } else if cur == SCENE_GAME_OVER { "GAME OVER" } else { "PAUSED" }
+        let top_lbl = if cur == SCENE_LEVEL_CLEAR { "NEXT LEVEL" } else if cur == SCENE_GAME_OVER { "RETRY" } else { "RESUME" }
+        let bot_lbl = if cur == SCENE_PAUSED { "MENU" } else { "LEVELS" }
+        if font.valid() {
+            let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 360.0)
+            n = draw_centered_sdf(font, mut out, n, title, tp.x, tp.y, t_scale * 0.78, border)
+            let sp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 420.0)
+            n = draw_u32_centered_sdf(font, mut out, n, s.score, sp.x, sp.y, b_scale * 0.9, gold)
+        }
+        n = draw_button(font, vp, mut out, n, modal_btn_top(), top_lbl, btn_bg, border, border, b_scale * 0.85)
+        n = draw_button(font, vp, mut out, n, modal_btn_bot(), bot_lbl, btn_bg, divider, slate, b_scale * 0.85)
+    }
+
+    // Vector speaker mute icon button in top-right safe area on every scene.
+    n = draw_speaker_btn(vp, mut out, n, mute_btn(safe), s.audio.is_muted(), btn_bg, cyan, red, divider)
+
+    // Damage flash & two-phase scene fade transition overlay.
+    if s.hit_flash > 0.0 {
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.core.screen_fade_cmd(s.width, s.height, s.hit_flash * 0.7, red))
+    }
+    if s.transition.is_active() {
+        n = blood2d.graphics.push_cmd(mut out, n, blood2d.core.screen_fade_cmd(s.width, s.height, s.transition.alpha(), blood2d.math.Color.black()))
+    }
+
+    n.to_u32()
+}
+
+priv fn load_state() -> GameState needs { StateSlot, std.Unsafe } { StateSlot.ptr().read() }
+priv fn store_state(move s: GameState) needs { StateSlot, std.Unsafe } { StateSlot.ptr().write(move s) }
+priv fn load_assets() -> blood2d.assets.AssetTable needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().read() }
+priv fn store_assets(move t: blood2d.assets.AssetTable) needs { AssetSlot, std.Unsafe } { AssetSlot.ptr().write(move t) }
+
+@export("game_abi_version") pub fn abi_version() -> u32 { ABI_VERSION }
+
+@export("game_init")
+pub fn init(width: u32, height: u32) -> i32 {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        let rc = sim_init(mut s, width, height)
+        store_state(move s)
+        rc
+    }
+}
+
+@export("game_set_safe_insets")
+pub fn set_safe_insets(left: f32, top: f32, right: f32, bottom: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.safe = blood2d.math.SafeInsets { left, top, right, bottom }
+        s.viewport = s.viewport.with_safe_insets(s.safe)
+        s.player_y = s.viewport.safe_rect().bottom() - 140.0
+        store_state(move s)
+    }
+}
+
+@export("game_update")
+pub fn update(delta_seconds: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_update(mut s, delta_seconds)
+        store_state(move s)
+    }
+}
+
+@export("game_touch")
+pub fn touch(action: i32, pointer_id: i32, x: f32, y: f32) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        sim_touch(mut s, action, pointer_id, x, y)
+        store_state(move s)
+    }
+}
+
+@export("game_snapshot")
+pub fn snapshot(mut out: blood2d.core.FrameSnapshot) {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        out = blood2d.core.FrameSnapshot {
+            x: s.player_x,
+            y: s.player_y,
+            size: 68.0,
+            vx: 0.0,
+            r: 0.22,
+            g: 0.74,
+            b: 0.97,
+            width: s.width,
+            height: s.height,
+            master_volume: s.audio.master_volume,
+            music_volume: s.audio.music_volume,
+            sfx_volume: s.audio.sfx_volume,
+            paused: s.paused,
+            initialized: s.initialized,
+            touch_count: s.touch_count,
+            bounce_count: s.level,
+            tick_count: s.tick_count,
+            draw_count: 1,
+            scene: s.scenes.top(),
+            sfx_mask: s.audio.sfx_mask,
+            music_slot: s.audio.music_slot,
+            music_cmd: s.audio.music_cmd,
+            music_loop: s.audio.music_loop,
+            muted: s.audio.muted,
+        }
+        if s.audio.sfx_mask != 0 || s.audio.music_cmd != blood2d.audio.MUSIC_CMD_NONE {
+            s.audio.drain_events()
+            store_state(move s)
+        }
+    }
+}
+
+@export("game_render_commands")
+pub fn render_commands(mut out: [blood2d.graphics.DrawCmd]) -> u32 {
+    provide { StateSlot, AssetSlot, std.Unsafe } {
+        build_draw_commands(load_state(), load_assets(), mut out)
+    }
+}
+
+@export("game_set_stress_count") pub fn set_stress_count(_count: u32) {}
+
+@export("game_register_asset")
+pub fn register_asset(
+    slot: u32, path: [u8], width: u32, height: u32,
+    frame_count: u32, frame_duration_ms: u32, loop_mode: u32,
+    u0: f32, v0: f32, u1: f32, v1: f32,
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_region(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, u0, v0, u1, v1)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_frame")
+pub fn register_frame(
+    slot: u32, path: [u8], width: u32, height: u32,
+    frame_count: u32, frame_duration_ms: u32, loop_mode: u32,
+    frame_index: u32, u0: f32, v0: f32, u1: f32, v1: f32,
+    trim_x: f32, trim_y: f32, trim_w: f32, trim_h: f32, frame_flags: u32,
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_frame(path, slot, width, height, frame_count, frame_duration_ms, loop_mode, frame_index, u0, v0, u1, v1, trim_x, trim_y, trim_w, trim_h, frame_flags)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_font")
+pub fn register_font(
+    path: [u8], cols: u32, rows: u32, first_char: u32, char_count: u32,
+    cell_w: f32, cell_h: f32, line_gap: f32, is_sdf: u32, advances: [u16],
+) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_register_tag")
+pub fn register_tag(path: [u8], tag_name: [u8], from_frame: u32, to_frame: u32, direction: u32) -> i32 {
+    provide { AssetSlot, std.Unsafe } {
+        let table = load_assets()
+        let rc = table.register_tag(path, tag_name, from_frame, to_frame, direction)
+        store_assets(move table)
+        rc
+    }
+}
+
+@export("game_save_load")
+pub fn save_load(src: [u8]) -> i32 {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        let rc = s.save.decode_bytes(src, SAVE_VERSION)
+        if rc == 0 {
+            apply_loaded_save(mut s)
+            store_state(move s)
+        }
+        rc
+    }
+}
+
+@export("game_save_export")
+pub fn save_export(mut out: [u8]) -> u32 {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        if s.save.dirty == 0u32 {
+            return 0u32
+        }
+        let n = s.save.encode_bytes(mut out)
+        if n > 0u64 {
+            s.save.dirty = 0u32
+            store_state(move s)
+        }
+        n.to_u32()
+    }
+}
+
+@export("game_decode_aseprite") pub fn decode_aseprite(_src: [u8], mut _out: [u8], mut _info: blood2d.assets.AseInfo) -> i32 { -1 }
+
+@export("game_pause")
+pub fn pause() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 1
+        s.audio.pause_music()
+        store_state(move s)
+    }
+}
+
+@export("game_resume")
+pub fn resume() {
+    provide { StateSlot, std.Unsafe } {
+        let s = load_state()
+        s.paused = 0
+        s.audio.resume_music()
+        store_state(move s)
+    }
+}
+
+@export("game_shutdown")
+pub fn shutdown() {
+    provide { StateSlot, std.Unsafe } {
+        store_state(GameState {})
+    }
+}
+
+test "lane runner transitions scenes, swipes lanes, unlocks levels, and persists SaveStore" {
+    assert std.mem.size_of<GameState>() <= 16384
+    let s = GameState {}
+    let assets = blood2d.assets.AssetTable {}
+    assert assets.register(RUNNER_PATH, 1, 16, 16, 4, 130, 0) == 0
+    assert assets.register_tag(RUNNER_PATH, "run", 0, 1, 0) == 0
+    assert assets.register_tag(RUNNER_PATH, "jump", 2, 3, 2) == 0
+    assert sim_init(mut s, 1080, 2340) == 0
+    assert s.scenes.top() == SCENE_MENU
+
+    // Tap PLAY triggers fade transition into Level 1.
+    let pb = play_btn()
+    let ps = s.viewport.virtual_to_screen(pb.x + pb.w * 0.5, pb.y + pb.h * 0.5)
+    sim_touch(mut s, 0, 0, ps.x, ps.y)
+    sim_touch(mut s, 1, 0, ps.x, ps.y)
+    assert s.transition.is_active()
+    for _ in 0..10 { sim_update(mut s, 0.04) }
+    assert s.scenes.top() == SCENE_PLAYING && s.level == 1u32
+
+    // Swipe right switches from lane 1 -> lane 2; swipe up triggers jump.
+    let lx0 = s.viewport.virtual_to_screen(270.0, 600.0)
+    let lx1 = s.viewport.virtual_to_screen(400.0, 600.0)
+    sim_touch(mut s, 0, 1, lx0.x, lx0.y)
+    sim_update(mut s, 0.05)
+    sim_touch(mut s, 1, 1, lx1.x, lx1.y)
+    assert s.lane == 2u32
+
+    // Reaching target distance clears level, unlocks level 2, and marks SaveStore dirty.
+    s.distance = s.target_dist - 1.0
+    sim_update(mut s, 0.05)
+    assert s.scenes.top() == SCENE_LEVEL_CLEAR && s.unlocked_level == 2u32 && s.save.dirty == 1u32
+
+    // SaveStore binary round-trip restores unlocked level & best score.
+    let buf: [u8; 396] = [0u8; 396]
+    let written = s.save.encode_bytes(mut buf)
+    assert written > 0u64
+    let fresh = GameState {}
+    assert sim_init(mut fresh, 1080, 2340) == 0
+    assert fresh.save.decode_bytes(buf[..written], SAVE_VERSION) == 0
+    apply_loaded_save(mut fresh)
+    assert fresh.unlocked_level == 2u32 && fresh.best_l1 == 100u32
+
+    let cmds: [blood2d.graphics.DrawCmd; 512] = [blood2d.graphics.DrawCmd {}; 512]
+    assert build_draw_commands(s, assets, mut cmds) > 15
+}

@@ -68,7 +68,8 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 10
+    const val EXPECTED_ABI_VERSION: Int = 11
+    const val SAVE_MAX_BYTES: Int = 396
 
     init {
         System.loadLibrary("blood_game")
@@ -127,6 +128,15 @@ object BloodBridge {
         isSdf: Int,
         advances: ShortArray,
     ): Int
+    @JvmStatic external fun nativeRegisterTag(
+        pathBytes: ByteArray,
+        tagBytes: ByteArray,
+        fromFrame: Int,
+        toFrame: Int,
+        direction: Int,
+    ): Int
+    @JvmStatic external fun nativeSaveLoad(data: ByteArray): Int
+    @JvmStatic external fun nativeSaveExport(out: ByteArray): Int
     @JvmStatic external fun nativeDecodeAseprite(aseBytes: ByteArray, outMeta: IntArray): ByteArray?
     @JvmStatic external fun nativeSnapshot(outFloats: FloatArray, outInts: IntArray)
     @JvmStatic external fun nativeRenderCommands(outFloats: FloatArray, outInts: IntArray): Int
@@ -225,6 +235,16 @@ object BloodBridge {
             lineGap,
             isSdf,
             advances,
+        )
+    }
+
+    fun registerTag(path: String, tagName: String, fromFrame: Int, toFrame: Int, direction: Int): Int {
+        return nativeRegisterTag(
+            path.toByteArray(Charsets.UTF_8),
+            tagName.toByteArray(Charsets.UTF_8),
+            fromFrame,
+            toFrame,
+            direction,
         )
     }
 

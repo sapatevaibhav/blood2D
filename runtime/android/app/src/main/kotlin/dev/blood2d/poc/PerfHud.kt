@@ -68,6 +68,7 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
         stressSprites: Int,
         surfaceCount: Int,
     ) {
+        if (!BuildConfig.DEBUG && !BuildConfig.ENABLE_DEBUG_HUD) return
         if (dtSec > 0f) {
             val dtMs = dtSec * 1000.0
             frames += 1
@@ -107,18 +108,20 @@ class PerfHud(private val activity: Activity, initialBackend: String) {
                 "cmds=$cmdCount draws=$draws touches=$touches bounces=$bounces ticks=$ticks surfaces=$surfaceCount"
         )
 
-        activity.runOnUiThread {
-            val timingLine = if (useVulkan) {
-                "vk acq: ${"%.2f".format(acqAvg)}  rec: ${"%.2f".format(recAvg)}  gpu: ${"%.2f".format(gpuAvg)} ms\n"
-            } else {
-                "cpu submit: ${"%.2f".format(subAvg)} ms avg  ${"%.2f".format(subMax)} ms max\n"
+        if (BuildConfig.ENABLE_DEBUG_HUD) {
+            activity.runOnUiThread {
+                val timingLine = if (useVulkan) {
+                    "vk acq: ${"%.2f".format(acqAvg)}  rec: ${"%.2f".format(recAvg)}  gpu: ${"%.2f".format(gpuAvg)} ms\n"
+                } else {
+                    "cpu submit: ${"%.2f".format(subAvg)} ms avg  ${"%.2f".format(subMax)} ms max\n"
+                }
+                view.text = "Blood2D [$backend]  ABI v${BloodBridge.EXPECTED_ABI_VERSION}\n" +
+                    "asset: $assetLabel\n" +
+                    "fps: ${"%.1f".format(fps)}  avg: ${"%.2f".format(avgMs)} ms  max: ${"%.2f".format(maxMs)} ms\n" +
+                    timingLine +
+                    "cmds: $cmdCount  draws: $draws  surfaces: $surfaceCount\n" +
+                    "touches: $touches  bounces: $bounces  ticks: $ticks"
             }
-            view.text = "Blood2D [$backend]  ABI v${BloodBridge.EXPECTED_ABI_VERSION}\n" +
-                "asset: $assetLabel\n" +
-                "fps: ${"%.1f".format(fps)}  avg: ${"%.2f".format(avgMs)} ms  max: ${"%.2f".format(maxMs)} ms\n" +
-                timingLine +
-                "cmds: $cmdCount  draws: $draws  surfaces: $surfaceCount\n" +
-                "touches: $touches  bounces: $bounces  ticks: $ticks"
         }
 
         frames = 0
