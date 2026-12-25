@@ -1,5 +1,7 @@
 namespace blood2d.scene
 
+pub const MAX_SCENE_STACK: u64 = 8
+
 /// Minimal scene lifecycle state stored flat inside fixed game state structs.
 @derive(Copy, Eq)
 pub enum SceneKind {
@@ -30,9 +32,162 @@ pub fn scene_from_u32(code: u32) -> SceneKind {
     }
 }
 
+/// Fixed-capacity scene stack (depth up to 8, zero heap allocation).
+/// Supports custom game scene IDs as well as `SceneKind.to_u32()`.
+@repr(C) @derive(Copy)
+pub struct SceneStack {
+    pub items: [u32; 8] = [0u32; 8]
+    pub count: u32 = 0
+}
+
+pub fn SceneStack.with_root(root: u32) -> SceneStack {
+    let s = SceneStack {}
+    s.items[0] = root
+    s.count = 1
+    s
+}
+
+pub fn SceneStack.depth(s: SceneStack) -> u32 {
+    s.count
+}
+
+pub fn SceneStack.top(s: SceneStack) -> u32 {
+    if s.count == 0 {
+        0u32
+    } else {
+        s.items[(s.count - 1).to_u64()]
+    }
+}
+
+pub fn SceneStack.push(mut s: SceneStack, scene_id: u32) -> bool {
+    if s.count.to_u64() >= MAX_SCENE_STACK {
+        return false
+    }
+    s.items[s.count.to_u64()] = scene_id
+    s.count += 1
+    true
+}
+
+pub fn SceneStack.pop(mut s: SceneStack) -> bool {
+    if s.count == 0 {
+        return false
+    }
+    s.count -= 1
+    s.items[s.count.to_u64()] = 0u32
+    true
+}
+
+pub fn SceneStack.replace(mut s: SceneStack, scene_id: u32) {
+    if s.count == 0 {
+        s.items[0] = scene_id
+        s.count = 1
+    } else {
+        s.items[(s.count - 1).to_u64()] = scene_id
+    }
+}
+
+pub fn SceneStack.clear(mut s: SceneStack) {
+    s.count = 0
+    for i in 0..MAX_SCENE_STACK {
+        s.items[i] = 0u32
+    }
+}
+
+/// Phase of a scene fade transition.
+pub const TRANSITION_NONE: u32 = 0u32
+pub const TRANSITION_FADE_OUT: u32 = 1u32
+pub const TRANSITION_FADE_IN: u32 = 2u32
+
+/// Two-phase screen fade transition targeting a destination scene ID.
+/// Fires `swap_ready = 1` exactly once at peak opacity so callers swap scenes cleanly.
+@repr(C) @derive(Copy)
+pub struct Transition {
+    pub phase: u32 = 0
+    pub target_scene: u32 = 0
+    pub elapsed: f32 = 0.0
+    pub half_duration: f32 = 0.2
+    pub swap_ready: u32 = 0
+}
+
+pub fn Transition.start_fade(mut t: Transition, target_scene: u32, total_duration: f32) {
+    let half = if total_duration <= 0.0 { 0.01 } else { total_duration * 0.5 }
+    t = Transition {
+        phase: TRANSITION_FADE_OUT,
+        target_scene,
+        elapsed: 0.0,
+        half_duration: half,
+        swap_ready: 0,
+    }
+}
+
+pub fn Transition.is_active(t: Transition) -> bool {
+    t.phase != TRANSITION_NONE
+}
+
+/// Advances the transition clock; returns `true` on the single frame when the scene should swap.
+pub fn Transition.step(mut t: Transition, dt: f32) -> bool {
+    t.swap_ready = 0
+    if t.phase == TRANSITION_NONE || dt <= 0.0 {
+        return false
+    }
+    t.elapsed += dt
+    if t.phase == TRANSITION_FADE_OUT {
+        if t.elapsed >= t.half_duration {
+            t.phase = TRANSITION_FADE_IN
+            t.elapsed = 0.0
+            t.swap_ready = 1
+            return true
+        }
+    } else if t.phase == TRANSITION_FADE_IN {
+        if t.elapsed >= t.half_duration {
+            t.phase = TRANSITION_NONE
+            t.elapsed = 0.0
+        }
+    }
+    false
+}
+
+/// Current overlay opacity (`0.0` transparent .. `1.0` opaque).
+pub fn Transition.alpha(t: Transition) -> f32 {
+    if t.phase == TRANSITION_NONE || t.half_duration <= 0.0 {
+        return 0.0
+    }
+    let p = blood2d.math.clamp_f32(t.elapsed / t.half_duration, 0.0, 1.0)
+    if t.phase == TRANSITION_FADE_OUT { p } else { 1.0 - p }
+}
+
 test "scene kind round-trips via u32" {
     assert scene_from_u32(SceneKind.Menu.to_u32()) is .Menu
     assert scene_from_u32(SceneKind.Playing.to_u32()) is .Playing
     assert scene_from_u32(SceneKind.Paused.to_u32()) is .Paused
     assert scene_from_u32(SceneKind.GameOver.to_u32()) is .GameOver
+}
+
+test "scene stack pushes, pops, replaces, and bounds capacity" {
+    let st = SceneStack.with_root(SceneKind.Menu.to_u32())
+    assert st.depth() == 1 && st.top() == 0
+    assert st.push(SceneKind.Playing.to_u32())
+    assert st.push(SceneKind.Paused.to_u32())
+    assert st.depth() == 3 && st.top() == 2
+    assert st.pop() && st.top() == 1
+    st.replace(SceneKind.GameOver.to_u32())
+    assert st.depth() == 2 && st.top() == 3
+    for i in 0..10u32 {
+        let _ = st.push(i)
+    }
+    assert st.depth() == MAX_SCENE_STACK.to_u32()
+    st.clear()
+    assert st.depth() == 0 && !st.pop()
+}
+
+test "transition fades out, triggers single swap point, and fades back in" {
+    let tr = Transition {}
+    tr.start_fade(SceneKind.Playing.to_u32(), 0.4)
+    assert tr.is_active() && tr.alpha() == 0.0
+    assert !tr.step(0.1)
+    assert tr.alpha() > 0.4 && tr.alpha() < 0.6
+    assert tr.step(0.12)
+    assert tr.target_scene == 1 && tr.phase == TRANSITION_FADE_IN
+    assert !tr.step(0.25)
+    assert !tr.is_active() && tr.alpha() == 0.0
 }

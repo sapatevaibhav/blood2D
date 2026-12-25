@@ -397,6 +397,14 @@ def decode_aseprite(data, label):
         "frames": [f[1] for f in frames],
         "duration_ms": frames[0][0],
         "loop_mode": tags[0][3] if tags else 0,
+        "tags": [
+            {"name": name, "from": f0, "to": f1, "direction": direction}
+            for name, f0, f1, direction in tags
+        ],
+        "layers": [
+            {"name": name, "visible": visible, "opacity": opacity, "kind": kind}
+            for name, visible, opacity, kind in layers
+        ],
     }
 
 
@@ -404,10 +412,19 @@ def decode_image_file(path, rel_label):
     data = path.read_bytes()
     if path.suffix.lower() in (".ase", ".aseprite"):
         ase = decode_aseprite(data, rel_label)
-        return ase["width"], ase["height"], ase["frames"], ase["duration_ms"], ase["loop_mode"], "aseprite"
+        return (
+            ase["width"],
+            ase["height"],
+            ase["frames"],
+            ase["duration_ms"],
+            ase["loop_mode"],
+            "aseprite",
+            ase["tags"],
+            ase["layers"],
+        )
     if data[:8] == PNG_SIG:
         w, h, rgba = decode_png(data, rel_label)
-        return w, h, [rgba], 0, 0, "image"
+        return w, h, [rgba], 0, 0, "image", [], []
     try:
         from PIL import Image  # type: ignore
     except Exception:
@@ -415,7 +432,7 @@ def decode_image_file(path, rel_label):
     try:
         im = Image.open(path).convert("RGBA")
         w, h = im.size
-        return w, h, [im.tobytes()], 0, 0, "image"
+        return w, h, [im.tobytes()], 0, 0, "image", [], []
     except Exception as exc:
         fail(f"{rel_label}: failed to decode image ({exc})")
 
@@ -846,7 +863,7 @@ def pack(assets_dir, out_dir, config_path, allow_missing=False):
     font_data = []
     for rel, path in image_files:
         try:
-            width, height, frame_list, duration_ms, loop_mode, kind = decode_image_file(path, rel)
+            width, height, frame_list, duration_ms, loop_mode, kind, ase_tags, ase_layers = decode_image_file(path, rel)
         except OSError as exc:
             fail(f"{rel}: failed to read asset ({exc})")
         base = pathlib.PurePosixPath(rel).name.lower()
@@ -875,6 +892,10 @@ def pack(assets_dir, out_dir, config_path, allow_missing=False):
             "loop_mode": loop_mode,
             "frames": [],
         }
+        if ase_tags:
+            entry["tags"] = ase_tags
+        if ase_layers:
+            entry["layers"] = ase_layers
         if is_font:
             font_data.append((rel, width, height, frame_list[0]))
         for fi, frame_rgba in enumerate(frame_list):

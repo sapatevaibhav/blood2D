@@ -58,6 +58,43 @@ pub fn Clip.sample(c: Clip, time_s: f32) -> u32 {
     }
 }
 
+/// Stateful animation clip player with one-shot frame event detection (e.g. footstep, hit frame).
+@repr(C) @derive(Copy)
+pub struct AnimPlayer {
+    pub clip: Clip = Clip {}
+    pub time_s: f32 = 0.0
+    pub current_frame: u32 = 0
+    pub last_frame: u32 = 0xFFFFFFFFu32
+    pub event_frame: u32 = 0xFFFFFFFFu32
+    pub event_fired: u32 = 0
+}
+
+pub fn AnimPlayer.play(mut p: AnimPlayer, clip: Clip, event_frame: u32) {
+    p.clip = clip
+    p.time_s = 0.0
+    p.current_frame = clip.sample(0.0)
+    p.last_frame = 0xFFFFFFFFu32
+    p.event_frame = event_frame
+    p.event_fired = 0
+}
+
+/// Advances playback by `dt`; returns `true` on the frame transition entering `event_frame`.
+pub fn AnimPlayer.step(mut p: AnimPlayer, dt: f32) -> bool {
+    p.event_fired = 0
+    if dt > 0.0 {
+        p.time_s += dt
+    }
+    let f = p.clip.sample(p.time_s)
+    let entered = f != p.last_frame
+    p.last_frame = f
+    p.current_frame = f
+    if entered && f == p.event_frame {
+        p.event_fired = 1
+        return true
+    }
+    false
+}
+
 test "clip sampling covers forward, reverse, and ping-pong playback" {
     let fwd = Clip.new(0, 2, 100, .Forward)
     assert fwd.sample(0.0) == 0
@@ -77,4 +114,14 @@ test "clip sampling covers forward, reverse, and ping-pong playback" {
     assert pp.sample(0.21) == 2
     assert pp.sample(0.31) == 1
     assert pp.sample(0.41) == 0
+}
+
+test "anim player fires one-shot event when entering trigger frame" {
+    let p = AnimPlayer {}
+    p.play(Clip.new(0, 3, 100, .Forward), 2u32)
+    assert !p.step(0.0) && p.current_frame == 0
+    assert !p.step(0.11) && p.current_frame == 1
+    assert p.step(0.10) && p.current_frame == 2 && p.event_fired == 1
+    assert !p.step(0.02) && p.current_frame == 2 && p.event_fired == 0
+    assert !p.step(0.10) && p.current_frame == 3
 }

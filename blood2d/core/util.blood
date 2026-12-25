@@ -1,0 +1,151 @@
+namespace blood2d.core
+
+pub const EASE_LINEAR: u32 = 0u32
+pub const EASE_IN_QUAD: u32 = 1u32
+pub const EASE_OUT_QUAD: u32 = 2u32
+pub const EASE_IN_OUT_QUAD: u32 = 3u32
+pub const EASE_OUT_BACK: u32 = 4u32
+
+pub fn ease(t_raw: f32, kind: u32) -> f32 {
+    let t = blood2d.math.clamp_f32(t_raw, 0.0, 1.0)
+    if kind == EASE_IN_QUAD {
+        t * t
+    } else if kind == EASE_OUT_QUAD {
+        let u = 1.0 - t
+        1.0 - u * u
+    } else if kind == EASE_IN_OUT_QUAD {
+        if t < 0.5 {
+            2.0 * t * t
+        } else {
+            let u = -2.0 * t + 2.0
+            1.0 - (u * u) * 0.5
+        }
+    } else if kind == EASE_OUT_BACK {
+        let c1: f32 = 1.70158
+        let c3: f32 = c1 + 1.0
+        let u = t - 1.0
+        1.0 + c3 * u * u * u + c1 * u * u
+    } else {
+        t
+    }
+}
+
+/// Zero-allocation one-shot or repeating countdown timer.
+@repr(C) @derive(Copy)
+pub struct Timer {
+    pub elapsed: f32 = 0.0
+    pub duration: f32 = 1.0
+    pub repeating: u32 = 0
+    pub active: u32 = 0
+}
+
+pub fn Timer.start(mut t: Timer, duration: f32, repeating: bool) {
+    t.elapsed = 0.0
+    t.duration = if duration <= 0.0 { 0.001 } else { duration }
+    t.repeating = if repeating { 1u32 } else { 0u32 }
+    t.active = 1u32
+}
+
+pub fn Timer.stop(mut t: Timer) {
+    t.active = 0u32
+}
+
+/// Steps timer forward; returns `true` when it fires (wraps automatically if repeating).
+pub fn Timer.step(mut t: Timer, dt: f32) -> bool {
+    if t.active == 0 || dt <= 0.0 {
+        return false
+    }
+    t.elapsed += dt
+    if t.elapsed >= t.duration {
+        if t.repeating != 0 {
+            t.elapsed -= t.duration
+            if t.elapsed >= t.duration {
+                t.elapsed = 0.0
+            }
+        } else {
+            t.elapsed = t.duration
+            t.active = 0u32
+        }
+        return true
+    }
+    false
+}
+
+pub fn Timer.progress(t: Timer) -> f32 {
+    if t.duration <= 0.0 {
+        1.0
+    } else {
+        blood2d.math.clamp_f32(t.elapsed / t.duration, 0.0, 1.0)
+    }
+}
+
+/// Zero-allocation scalar tween with selectable easing curve (`EASE_*`).
+@repr(C) @derive(Copy)
+pub struct Tween {
+    pub from: f32 = 0.0
+    pub to: f32 = 1.0
+    pub elapsed: f32 = 0.0
+    pub duration: f32 = 0.25
+    pub ease_kind: u32 = 2u32
+    pub active: u32 = 0
+}
+
+pub fn Tween.start(mut tw: Tween, from: f32, to: f32, duration: f32, ease_kind: u32) {
+    tw = Tween {
+        from,
+        to,
+        elapsed: 0.0,
+        duration: if duration <= 0.0 { 0.001 } else { duration },
+        ease_kind,
+        active: 1u32,
+    }
+}
+
+pub fn Tween.step(mut tw: Tween, dt: f32) -> f32 {
+    if tw.active != 0 && dt > 0.0 {
+        tw.elapsed += dt
+        if tw.elapsed >= tw.duration {
+            tw.elapsed = tw.duration
+            tw.active = 0u32
+        }
+    }
+    tw.value()
+}
+
+pub fn Tween.value(tw: Tween) -> f32 {
+    let p = if tw.duration <= 0.0 { 1.0 } else { blood2d.math.clamp_f32(tw.elapsed / tw.duration, 0.0, 1.0) }
+    blood2d.math.lerp_f32(tw.from, tw.to, ease(p, tw.ease_kind))
+}
+
+pub fn Tween.is_done(tw: Tween) -> bool {
+    tw.active == 0
+}
+
+/// Builds a full-screen tinted fade quad command for scene transitions.
+pub fn screen_fade_cmd(width: f32, height: f32, alpha: f32, color: blood2d.math.Color) -> blood2d.graphics.DrawCmd {
+    let a = blood2d.math.clamp_f32(alpha, 0.0, 1.0)
+    blood2d.graphics.quad_cmd(
+        blood2d.math.Rect.new(0.0, 0.0, width, height),
+        blood2d.math.Color.with_alpha(color, a),
+    )
+}
+
+test "timers fire once or repeat and tweens ease cleanly" {
+    let t = Timer {}
+    t.start(0.5, false)
+    assert !t.step(0.2) && t.progress() > 0.35 && t.progress() < 0.45
+    assert t.step(0.35) && t.active == 0
+    assert !t.step(0.5)
+
+    let rt = Timer {}
+    rt.start(0.25, true)
+    assert rt.step(0.3) && rt.active == 1 && rt.elapsed > 0.04 && rt.elapsed < 0.06
+
+    let tw = Tween {}
+    tw.start(10.0, 110.0, 1.0, EASE_OUT_QUAD)
+    assert tw.step(0.5) == 85.0
+    assert tw.step(0.6) == 110.0 && tw.is_done()
+
+    let cmd = screen_fade_cmd(540.0, 960.0, 0.5, blood2d.math.Color.black())
+    assert cmd.w == 540.0 && cmd.h == 960.0 && cmd.a == 0.5
+}

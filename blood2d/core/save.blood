@@ -1,0 +1,187 @@
+namespace blood2d.core
+
+pub const SAVE_MAGIC: u32 = 0x42324453u32 // "B2DS"
+pub const MAX_SAVE_ENTRIES: u64 = 32
+pub const SAVE_HEADER_BYTES: u64 = 12
+pub const SAVE_ENTRY_BYTES: u64 = 12 // 8-byte key hash + 4-byte i32 value
+pub const SAVE_MAX_BYTES: u64 = SAVE_HEADER_BYTES + MAX_SAVE_ENTRIES * SAVE_ENTRY_BYTES // 396 bytes
+
+@repr(C) @derive(Copy)
+pub struct SaveEntry {
+    pub key: u64 = 0
+    pub value: i32 = 0
+}
+
+/// Fixed-layout versioned key-value save store (zero allocation, 32 entries max).
+/// Keys are hashed via FNV-1a 64-bit (`blood2d.assets.path_hash`).
+@repr(C) @derive(Copy)
+pub struct SaveStore {
+    pub version: u32 = 1u32
+    pub count: u32 = 0u32
+    pub dirty: u32 = 0u32
+    pub entries: [SaveEntry; 32] = [SaveEntry {}; 32]
+}
+
+pub fn SaveStore.with_version(version: u32) -> SaveStore {
+    SaveStore { version: if version == 0 { 1u32 } else { version } }
+}
+
+pub fn SaveStore.set_i32(mut s: SaveStore, key_name: [u8], value: i32) -> bool {
+    if key_name.len() == 0 {
+        return false
+    }
+    let key = blood2d.assets.path_hash(key_name)
+    for i in 0..s.count.to_u64() {
+        if s.entries[i].key == key {
+            s.entries[i].value = value
+            s.dirty = 1u32
+            return true
+        }
+    }
+    if s.count.to_u64() >= MAX_SAVE_ENTRIES {
+        return false
+    }
+    s.entries[s.count.to_u64()] = SaveEntry { key, value }
+    s.count += 1u32
+    s.dirty = 1u32
+    true
+}
+
+pub fn SaveStore.get_i32(s: SaveStore, key_name: [u8], fallback: i32) -> i32 {
+    if key_name.len() == 0 {
+        return fallback
+    }
+    let key = blood2d.assets.path_hash(key_name)
+    for i in 0..s.count.to_u64() {
+        if s.entries[i].key == key {
+            return s.entries[i].value
+        }
+    }
+    fallback
+}
+
+pub fn SaveStore.remove(mut s: SaveStore, key_name: [u8]) -> bool {
+    if key_name.len() == 0 {
+        return false
+    }
+    let key = blood2d.assets.path_hash(key_name)
+    let n = s.count.to_u64()
+    for i in 0..n {
+        if s.entries[i].key == key {
+            if i + 1 < n {
+                s.entries[i] = s.entries[n - 1]
+            }
+            s.entries[n - 1] = SaveEntry {}
+            s.count -= 1u32
+            s.dirty = 1u32
+            return true
+        }
+    }
+    false
+}
+
+pub fn SaveStore.clear(mut s: SaveStore) {
+    s.count = 0u32
+    s.dirty = 1u32
+    for i in 0..MAX_SAVE_ENTRIES {
+        s.entries[i] = SaveEntry {}
+    }
+}
+
+priv fn write_u32_le(mut out: [u8], at: u64, v: u32) {
+    out[at] = (v & 0xFFu32).to_u8()
+    out[at + 1] = ((v >> 8u32) & 0xFFu32).to_u8()
+    out[at + 2] = ((v >> 16u32) & 0xFFu32).to_u8()
+    out[at + 3] = ((v >> 24u32) & 0xFFu32).to_u8()
+}
+
+priv fn read_u32_le(src: [u8], at: u64) -> u32 {
+    src[at].to_u32()
+        | (src[at + 1].to_u32() << 8u32)
+        | (src[at + 2].to_u32() << 16u32)
+        | (src[at + 3].to_u32() << 24u32)
+}
+
+/// Serializes into little-endian bytes (`SAVE_MAGIC | version | count | entries...`).
+/// Returns total bytes written, or `0` if `out` is too small.
+pub fn SaveStore.encode_bytes(s: SaveStore, mut out: [u8]) -> u64 {
+    let n = s.count.to_u64()
+    let total = SAVE_HEADER_BYTES + n * SAVE_ENTRY_BYTES
+    if out.len() < total {
+        return 0u64
+    }
+    write_u32_le(mut out, 0, SAVE_MAGIC)
+    write_u32_le(mut out, 4, s.version)
+    write_u32_le(mut out, 8, s.count)
+    for i in 0..n {
+        let base = SAVE_HEADER_BYTES + i * SAVE_ENTRY_BYTES
+        let lo = (s.entries[i].key & 0xFFFFFFFFu64).to_u32()
+        let hi = ((s.entries[i].key >> 32u64) & 0xFFFFFFFFu64).to_u32()
+        write_u32_le(mut out, base, lo)
+        write_u32_le(mut out, base + 4, hi)
+        write_u32_le(mut out, base + 8, s.entries[i].value.to_u32())
+    }
+    total
+}
+
+/// Deserializes a versioned byte buffer into `s`. Returns `0` on success, negative on invalid data.
+pub fn SaveStore.decode_bytes(mut s: SaveStore, src: [u8], expected_version: u32) -> i32 {
+    if src.len() < SAVE_HEADER_BYTES {
+        return -1
+    }
+    if read_u32_le(src, 0) != SAVE_MAGIC {
+        return -2
+    }
+    let ver = read_u32_le(src, 4)
+    if ver != expected_version {
+        return -3
+    }
+    let count = read_u32_le(src, 8)
+    if count.to_u64() > MAX_SAVE_ENTRIES {
+        return -4
+    }
+    let needed = SAVE_HEADER_BYTES + count.to_u64() * SAVE_ENTRY_BYTES
+    if src.len() < needed {
+        return -5
+    }
+    s.clear()
+    s.version = ver
+    s.count = count
+    s.dirty = 0u32
+    for i in 0..count.to_u64() {
+        let base = SAVE_HEADER_BYTES + i * SAVE_ENTRY_BYTES
+        let lo = read_u32_le(src, base).to_u64()
+        let hi = read_u32_le(src, base + 4).to_u64()
+        let key = lo | (hi << 32u64)
+        let val = read_u32_le(src, base + 8).to_i32()
+        s.entries[i] = SaveEntry { key, value: val }
+    }
+    0
+}
+
+test "save store round-trips binary bytes and rejects bad magic or version" {
+    let s = SaveStore.with_version(2u32)
+    assert s.set_i32("best_score", 420)
+    assert s.set_i32("muted", 1)
+    assert s.set_i32("delta", -7)
+    assert s.get_i32("best_score", 0) == 420
+    assert s.get_i32("delta", 0) == -7
+    assert s.get_i32("missing", 99) == 99
+
+    let buf: [u8; 396] = [0u8; 396]
+    let written = s.encode_bytes(mut buf)
+    assert written == SAVE_HEADER_BYTES + 3u64 * SAVE_ENTRY_BYTES
+
+    let loaded = SaveStore {}
+    assert loaded.decode_bytes(buf[..written], 2u32) == 0
+    assert loaded.get_i32("best_score", 0) == 420
+    assert loaded.get_i32("muted", 0) == 1
+    assert loaded.get_i32("delta", 0) == -7
+    assert loaded.dirty == 0u32
+
+    assert loaded.decode_bytes(buf[..written], 1u32) == -3 // version mismatch
+    buf[0] = 0u8
+    assert loaded.decode_bytes(buf[..written], 2u32) == -2 // bad magic
+
+    assert s.remove("muted") && s.get_i32("muted", -1) == -1
+}
