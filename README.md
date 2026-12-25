@@ -21,6 +21,10 @@ No visual editor, no JavaScript runtime, no WebView, no third-party game engine 
 
 > **Independent project:** Blood2D is not affiliated with Anomaly. Both Blood (`v0.0.22`) and Blood2D are early pre-alpha — expect breaking changes before `1.0`.
 
+<p align="center">
+  <img src="assets/hero-demo.svg" width="840" alt="Aseprite sprites decoded in Blood: hero.aseprite (16x16, 2 frames, 150ms), basket.aseprite (16x16, 2 frames, 180ms), gem.aseprite (16x16, 2 frames, 160ms), and hazard.aseprite (16x16, 2 frames, 120ms).">
+</p>
+
 <table>
 <tr>
 <td width="33%" align="center" valign="top">
