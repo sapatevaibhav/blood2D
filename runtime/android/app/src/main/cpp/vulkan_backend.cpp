@@ -444,6 +444,12 @@ bool create_pipeline() {
         return false;
     }
 
+    const VkDynamicState dyn_states[] = {VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dyn{};
+    dyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dyn.dynamicStateCount = 1;
+    dyn.pDynamicStates = dyn_states;
+
     VkGraphicsPipelineCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     pci.stageCount = 2;
@@ -454,6 +460,7 @@ bool create_pipeline() {
     pci.pRasterizationState = &rs;
     pci.pMultisampleState = &ms;
     pci.pColorBlendState = &cb;
+    pci.pDynamicState = &dyn;
     pci.layout = g_vk.pipeline_layout;
     pci.renderPass = g_vk.render_pass;
     pci.subpass = 0;
@@ -1016,6 +1023,8 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
     float* dst = g_vk.vbo_mapped[fidx];
     uint32_t out = 0;
     for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t kind = static_cast<uint32_t>(k[i * kIntsPerCmd + 1]);
+        if (kind >= 3u) continue; // Control commands (CMD_CLIP_SET / CMD_CLIP_RESET) emit zero vertices.
         const uint32_t b = i * kFloatsPerCmd;
         const float x0 = f[b + 0], y0 = f[b + 1], w = f[b + 2], h = f[b + 3];
         const float u0 = f[b + 4], v0 = f[b + 5], u1 = f[b + 6], v1 = f[b + 7];
@@ -1104,13 +1113,44 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vk.pipeline);
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cb, 0, 1, &g_vk.vbo[fidx], &offset);
+        VkRect2D full_sc{{0, 0}, g_vk.swap_extent};
+        vkCmdSetScissor(cb, 0, 1, &full_sc);
 
         uint32_t run_start = 0;
+        uint32_t vert_cursor = 0;
         while (run_start < n) {
+            const uint32_t kind = static_cast<uint32_t>(k[run_start * kIntsPerCmd + 1]);
+            if (kind == 3u) {
+                const uint32_t b = run_start * kFloatsPerCmd;
+                int32_t sx = static_cast<int32_t>(f[b + 0]);
+                int32_t sy = static_cast<int32_t>(f[b + 1]);
+                int32_t sw = static_cast<int32_t>(f[b + 2]);
+                int32_t sh = static_cast<int32_t>(f[b + 3]);
+                const int32_t max_w = static_cast<int32_t>(g_vk.swap_extent.width);
+                const int32_t max_h = static_cast<int32_t>(g_vk.swap_extent.height);
+                if (sx < 0) { sw += sx; sx = 0; }
+                if (sy < 0) { sh += sy; sy = 0; }
+                if (sx > max_w) sx = max_w;
+                if (sy > max_h) sy = max_h;
+                if (sw < 0) sw = 0;
+                if (sh < 0) sh = 0;
+                if (sx + sw > max_w) sw = max_w - sx;
+                if (sy + sh > max_h) sh = max_h - sy;
+                VkRect2D sc{{sx, sy}, {static_cast<uint32_t>(sw), static_cast<uint32_t>(sh)}};
+                vkCmdSetScissor(cb, 0, 1, &sc);
+                run_start += 1;
+                continue;
+            }
+            if (kind == 4u) {
+                vkCmdSetScissor(cb, 0, 1, &full_sc);
+                run_start += 1;
+                continue;
+            }
             const uint32_t raw_slot = static_cast<uint32_t>(k[run_start * kIntsPerCmd + 0]);
-            const bool is_sdf = (static_cast<uint32_t>(k[run_start * kIntsPerCmd + 1]) == 2u);
+            const bool is_sdf = (kind == 2u);
             uint32_t run_end = run_start + 1;
             while (run_end < n
+                   && static_cast<uint32_t>(k[run_end * kIntsPerCmd + 1]) < 3u
                    && static_cast<uint32_t>(k[run_end * kIntsPerCmd + 0]) == raw_slot
                    && (static_cast<uint32_t>(k[run_end * kIntsPerCmd + 1]) == 2u) == is_sdf) {
                 run_end += 1;
@@ -1129,7 +1169,9 @@ Java_dev_blood2d_poc_VulkanNative_nativeRenderBatch(
             vkCmdBindDescriptorSets(
                 cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vk.pipeline_layout,
                 0, 1, &g_vk.textures[slot].desc_set, 0, nullptr);
-            vkCmdDraw(cb, (run_end - run_start) * kVertsPerQuad, 1, run_start * kVertsPerQuad, 0);
+            const uint32_t vert_count = (run_end - run_start) * kVertsPerQuad;
+            vkCmdDraw(cb, vert_count, 1, vert_cursor, 0);
+            vert_cursor += vert_count;
             draw_calls += 1;
             run_start = run_end;
         }

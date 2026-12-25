@@ -130,6 +130,10 @@ if [[ "${BLOOD2D_VULKAN_VALIDATION:-0}" == "1" ]]; then
   cp "$VALIDATION_LAYER" "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
   echo "  validation:  bundled VK_LAYER_KHRONOS_validation"
 else
+  if [[ -f "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so" ]]; then
+    # Avoid AGP Zipflinger leaving dead ~27 MB holes inside an existing debug APK container.
+    rm -f "$ROOT_DIR/runtime/android/app/build/outputs/apk/debug/app-debug.apk"
+  fi
   rm -f "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
 fi
 

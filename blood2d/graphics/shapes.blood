@@ -1,0 +1,160 @@
+namespace blood2d.graphics
+
+/// Pure-Blood integer-free `atan2` approximation (`f32` radians) for oriented line quads.
+priv fn approx_atan2(dy: f32, dx: f32) -> f32 {
+    let pi: f32 = 3.14159265
+    let adx = blood2d.math.abs_f32(dx)
+    let ady = blood2d.math.abs_f32(dy)
+    if adx == 0.0 && ady == 0.0 {
+        return 0.0
+    }
+    let m = if adx > ady { adx } else { ady }
+    let s = if adx > ady { ady } else { adx }
+    let a = s / m
+    let sq = a * a
+    let r = ((-0.0464964749 * sq + 0.15931422) * sq - 0.327622764) * sq * a + a
+    if ady > adx { r = (pi * 0.5) - r }
+    if dx < 0.0 { r = pi - r }
+    if dy < 0.0 { r = -r }
+    r
+}
+
+/// Pure-Blood Newton-Raphson square root for non-negative `f32`.
+priv fn approx_sqrt(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    let g = if x > 1.0 { x * 0.5 } else { 1.0 }
+    for _ in 0..8 {
+        g = 0.5 * (g + x / g)
+    }
+    g
+}
+
+/// Pure-Blood Bhaskara/range-reduced cosine & sine pair for polygon/circle outlines.
+priv fn cos_sin_angle(angle: f32) -> blood2d.math.Vec2 {
+    let pi: f32 = 3.14159265
+    let two_pi: f32 = 6.2831853
+    let a = angle
+    while a > pi { a -= two_pi }
+    while a < -pi { a += two_pi }
+    // Parabolic sine approximation refined for crisp UI circle outlines.
+    let s = 1.27323954 * a - 0.405284735 * a * blood2d.math.abs_f32(a)
+    s = 0.225 * (s * blood2d.math.abs_f32(s) - s) + s
+    let b = a + pi * 0.5
+    while b > pi { b -= two_pi }
+    while b < -pi { b += two_pi }
+    let c = 1.27323954 * b - 0.405284735 * b * blood2d.math.abs_f32(b)
+    c = 0.225 * (c * blood2d.math.abs_f32(c) - c) + c
+    blood2d.math.Vec2.new(c, s)
+}
+
+/// Draws a solid line segment from `(x0, y0)` to `(x1, y1)` using a rotated quad.
+pub fn line_cmd(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    thickness: f32,
+    color: blood2d.math.Color,
+) -> DrawCmd {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = approx_sqrt(dx * dx + dy * dy)
+    let th = if thickness > 0.0 { thickness } else { 1.0 }
+    let angle = approx_atan2(dy, dx)
+    quad_cmd_rotated(blood2d.math.Rect.new(x0, y0 - th * 0.5, len, th), color, angle, 0.0, 0.5)
+}
+
+/// Emits a 4-edge hollow rectangle border (`4` draw commands).
+pub fn rect_outline_cmds(
+    mut out: [DrawCmd],
+    count: u64,
+    rect: blood2d.math.Rect,
+    thickness: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let t = if thickness > 0.0 { thickness } else { 1.0 }
+    let n = count
+    n = push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(rect.x, rect.y, rect.w, t), color))
+    n = push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(rect.x, rect.bottom() - t, rect.w, t), color))
+    n = push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(rect.x, rect.y + t, t, blood2d.math.max_f32(0.0, rect.h - t * 2.0)), color))
+    n = push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(rect.right() - t, rect.y + t, t, blood2d.math.max_f32(0.0, rect.h - t * 2.0)), color))
+    n
+}
+
+/// Emits a horizontal progress/health bar (`1` background + `0..1` fill quad).
+pub fn progress_bar_cmds(
+    mut out: [DrawCmd],
+    count: u64,
+    rect: blood2d.math.Rect,
+    value01: f32,
+    bg: blood2d.math.Color,
+    fg: blood2d.math.Color,
+) -> u64 {
+    let v = blood2d.math.clamp_f32(value01, 0.0, 1.0)
+    let n = push_cmd(mut out, count, quad_cmd(rect, bg))
+    if v > 0.0 {
+        n = push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(rect.x, rect.y, rect.w * v, rect.h), fg))
+    }
+    n
+}
+
+/// Emits a crisp 2-quad crosshair centered at `(x, y)`.
+pub fn crosshair_cmds(
+    mut out: [DrawCmd],
+    count: u64,
+    x: f32,
+    y: f32,
+    radius: f32,
+    thickness: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let r = if radius > 0.0 { radius } else { 4.0 }
+    let t = if thickness > 0.0 { thickness } else { 1.0 }
+    let n = push_cmd(mut out, count, quad_cmd(blood2d.math.Rect.new(x - r, y - t * 0.5, r * 2.0, t), color))
+    push_cmd(mut out, n, quad_cmd(blood2d.math.Rect.new(x - t * 0.5, y - r, t, r * 2.0), color))
+}
+
+/// Emits a segmented circle outline using rotated line quads.
+pub fn circle_outline_cmds(
+    mut out: [DrawCmd],
+    count: u64,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    segments: u32,
+    thickness: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let segs = if segments < 6u32 { 6u32 } else if segments > 64u32 { 64u32 } else { segments }
+    let step = 6.2831853 / segs.to_f32()
+    let n = count
+    for i in 0..segs {
+        let a0 = cos_sin_angle(i.to_f32() * step)
+        let a1 = cos_sin_angle((i + 1u32).to_f32() * step)
+        n = push_cmd(
+            mut out, n,
+            line_cmd(cx + a0.x * radius, cy + a0.y * radius, cx + a1.x * radius, cy + a1.y * radius, thickness, color),
+        )
+    }
+    n
+}
+
+test "shape helpers emit line, rect outline, progress bar, crosshair, and circle outline" {
+    let cmds: [DrawCmd; 64] = [DrawCmd {}; 64]
+    let white = blood2d.math.Color.white()
+
+    let line = line_cmd(10.0, 20.0, 110.0, 20.0, 4.0, white)
+    assert line.w > 99.9 && line.w < 100.1 && line.h == 4.0 && line.pivot_x == 0.0
+
+    let n_box = rect_outline_cmds(mut cmds, 0, blood2d.math.Rect.new(0.0, 0.0, 100.0, 50.0), 2.0, white)
+    assert n_box == 4
+
+    let n_bar = progress_bar_cmds(mut cmds, 0, blood2d.math.Rect.new(0.0, 0.0, 200.0, 16.0), 0.5, white, white)
+    assert n_bar == 2 && cmds[1].w == 100.0
+
+    let n_cross = crosshair_cmds(mut cmds, 0, 50.0, 50.0, 10.0, 2.0, white)
+    assert n_cross == 2
+
+    let n_circle = circle_outline_cmds(mut cmds, 0, 100.0, 100.0, 40.0, 12u32, 2.0, white)
+    assert n_circle == 12
+}

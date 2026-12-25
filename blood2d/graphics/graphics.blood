@@ -3,6 +3,10 @@ namespace blood2d.graphics
 pub const CMD_QUAD: u32 = 0
 pub const CMD_SPRITE: u32 = 1
 pub const CMD_SDF: u32 = 2
+/// Control command: sets hardware scissor/clip rectangle `(x, y, w, h)` in screen pixels.
+pub const CMD_CLIP_SET: u32 = 3
+/// Control command: resets hardware scissor/clip rectangle to the full viewport.
+pub const CMD_CLIP_RESET: u32 = 4
 
 /// DrawCmd flag: atlas sub-rect is stored rotated 90° clockwise (renderer remaps UV corners).
 pub const UV_FLAG_ROTATED_CW: u32 = 1
@@ -166,6 +170,26 @@ pub fn sprite_frame_cmd_ex(
     DrawCmd { flags, ..base }
 }
 
+/// Emits a zero-vertex control command restricting subsequent draws to `rect` (screen pixels).
+pub fn clip_push_cmd(rect: blood2d.math.Rect) -> DrawCmd {
+    DrawCmd {
+        x: rect.x,
+        y: rect.y,
+        w: if rect.w > 0.0 { rect.w } else { 0.0 },
+        h: if rect.h > 0.0 { rect.h } else { 0.0 },
+        kind: CMD_CLIP_SET,
+        ..DrawCmd {}
+    }
+}
+
+/// Emits a zero-vertex control command restoring the full-viewport scissor rectangle.
+pub fn clip_reset_cmd() -> DrawCmd {
+    DrawCmd {
+        kind: CMD_CLIP_RESET,
+        ..DrawCmd {}
+    }
+}
+
 /// Draw command sampled as a Signed Distance Field (smooth anti-aliased scaling via `fwidth`).
 pub fn sdf_cmd(
     tex_id: u32,
@@ -240,4 +264,12 @@ test "trimmed and rotated frames inset the draw quad and carry uv flags" {
     assert (cmd.flags & UV_FLAG_ROTATED_CW) != 0 && (cmd.flags & UV_FLAG_FLIP_X) != 0
     assert cmd.pivot_x == 0.75 && cmd.pivot_y == 0.6666667
     assert cmd.u0 == 0.25 && cmd.u1 == 0.75
+}
+
+test "scissor clip control commands carry screen rect without changing DrawCmd size" {
+    let clip = clip_push_cmd(blood2d.math.Rect.new(12.0, 24.0, 200.0, 120.0))
+    assert clip.kind == CMD_CLIP_SET && clip.x == 12.0 && clip.y == 24.0 && clip.w == 200.0 && clip.h == 120.0
+    let reset = clip_reset_cmd()
+    assert reset.kind == CMD_CLIP_RESET
+    assert std.mem.size_of<DrawCmd>() == 72
 }

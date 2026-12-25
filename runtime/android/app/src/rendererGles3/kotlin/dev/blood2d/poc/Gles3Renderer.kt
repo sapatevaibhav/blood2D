@@ -150,10 +150,13 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             return
         }
 
-        // Pack all draw commands into the dynamic vertex buffer once.
+        // Pack all drawable commands into the dynamic vertex buffer once (skipping clip controls).
         val f = batch.floats
+        val ints = batch.ints
         var out = 0
         for (i in 0 until count) {
+            val kind = ints[i * DrawBatch.INTS_PER_CMD + 1]
+            if (kind >= 3) continue
             val base = i * DrawBatch.FLOATS_PER_CMD
             val x0 = f[base + 0]
             val y0 = f[base + 1]
@@ -258,16 +261,48 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, out * 4, vertexBuffer)
 
-        // Emit one GL draw call per contiguous (texture, mode) run.
+        // Emit one GL draw call per contiguous (texture, mode) run, applying scissor clip commands.
         var drawCalls = 0
         var runStart = 0
-        val ints = batch.ints
+        var vertCursor = 0
+        var scissorEnabled = false
         while (runStart < count) {
-            val slot = ints[runStart * DrawBatch.INTS_PER_CMD + 0]
             val kind = ints[runStart * DrawBatch.INTS_PER_CMD + 1]
+            if (kind == 3) {
+                val b = runStart * DrawBatch.FLOATS_PER_CMD
+                var sx = f[b + 0].toInt()
+                var sy = f[b + 1].toInt()
+                var sw = f[b + 2].toInt()
+                var sh = f[b + 3].toInt()
+                if (sx < 0) { sw += sx; sx = 0 }
+                if (sy < 0) { sh += sy; sy = 0 }
+                if (sx > screenWidth) sx = screenWidth
+                if (sy > screenHeight) sy = screenHeight
+                if (sw < 0) sw = 0
+                if (sh < 0) sh = 0
+                if (sx + sw > screenWidth) sw = screenWidth - sx
+                if (sy + sh > screenHeight) sh = screenHeight - sy
+                if (!scissorEnabled) {
+                    GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+                    scissorEnabled = true
+                }
+                GLES30.glScissor(sx, screenHeight - sy - sh, sw, sh)
+                runStart += 1
+                continue
+            }
+            if (kind == 4) {
+                if (scissorEnabled) {
+                    GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+                    scissorEnabled = false
+                }
+                runStart += 1
+                continue
+            }
+            val slot = ints[runStart * DrawBatch.INTS_PER_CMD + 0]
             val isSdf = kind == 2
             var runEnd = runStart + 1
             while (runEnd < count
+                && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] < 3
                 && ints[runEnd * DrawBatch.INTS_PER_CMD + 0] == slot
                 && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] == kind
             ) {
@@ -276,13 +311,14 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             GLES30.glUniform1f(locMode, if (isSdf) 1f else 0f)
             val glTex = textures[slot] ?: whiteTex
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, glTex)
-            GLES30.glDrawArrays(
-                GLES30.GL_TRIANGLES,
-                runStart * VERTS_PER_QUAD,
-                (runEnd - runStart) * VERTS_PER_QUAD,
-            )
+            val vertCount = (runEnd - runStart) * VERTS_PER_QUAD
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, vertCursor, vertCount)
+            vertCursor += vertCount
             drawCalls += 1
             runStart = runEnd
+        }
+        if (scissorEnabled) {
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
         }
 
         GLES30.glBindVertexArray(0)
