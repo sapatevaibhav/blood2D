@@ -1,0 +1,184 @@
+namespace blood2d.graphics
+
+/// Zero-allocation vertical scroll container with drag-vs-tap detection and optional scrollbar.
+/// Works in virtual UI coordinates and pairs with `clip_push_cmd` / `clip_reset_cmd`.
+@repr(C) @derive(Copy)
+pub struct ScrollView {
+    pub viewport: blood2d.math.Rect = blood2d.math.Rect {}
+    pub content_h: f32 = 0.0
+    pub scroll: f32 = 0.0
+    pub drag_ptr: i32 = -1
+    pub start_y: f32 = 0.0
+    pub last_y: f32 = 0.0
+    pub moved: u8 = 0u8
+    pub has_tap: u8 = 0u8
+    pub pad0: u8 = 0u8
+    pub pad1: u8 = 0u8
+    pub drag_threshold: f32 = 10.0
+    pub tap_content_y: f32 = 0.0
+}
+
+pub fn ScrollView.new(viewport: blood2d.math.Rect, content_h: f32) -> ScrollView {
+    ScrollView {
+        viewport,
+        content_h: if content_h > 0.0 { content_h } else { 0.0 },
+    }
+}
+
+pub fn ScrollView.max_scroll(sv: ScrollView) -> f32 {
+    blood2d.math.max_f32(0.0, sv.content_h - sv.viewport.h)
+}
+
+pub fn ScrollView.clamp(mut sv: ScrollView) {
+    sv.scroll = blood2d.math.clamp_f32(sv.scroll, 0.0, sv.max_scroll())
+}
+
+pub fn ScrollView.set_content_height(mut sv: ScrollView, content_h: f32) {
+    sv.content_h = if content_h > 0.0 { content_h } else { 0.0 }
+    sv.clamp()
+}
+
+pub fn ScrollView.scroll_to(mut sv: ScrollView, y: f32) {
+    sv.scroll = blood2d.math.clamp_f32(y, 0.0, sv.max_scroll())
+}
+
+pub fn ScrollView.reset_drag(mut sv: ScrollView) {
+    sv.drag_ptr = -1
+    sv.moved = 0u8
+    sv.has_tap = 0u8
+}
+
+/// Returns `true` when an item occupying `[content_y, content_y + item_h]` is inside the viewport.
+pub fn ScrollView.is_visible(sv: ScrollView, content_y: f32, item_h: f32) -> bool {
+    let sy = sv.viewport.y + content_y - sv.scroll
+    sy + item_h >= sv.viewport.y && sy <= sv.viewport.bottom()
+}
+
+/// Converts a content-space Y coordinate into virtual screen Y coordinate.
+pub fn ScrollView.item_screen_y(sv: ScrollView, content_y: f32) -> f32 {
+    sv.viewport.y + content_y - sv.scroll
+}
+
+/// Feeds a normalized touch event in virtual coordinates.
+/// Returns `true` when a clean tap (non-drag) occurred inside the viewport.
+pub fn ScrollView.apply_touch(mut sv: ScrollView, action: i32, pointer_id: i32, x: f32, y: f32) -> bool {
+    sv.has_tap = 0u8
+    let act = blood2d.input.touch_action_from_raw(action)
+    let inside = blood2d.collision.rect_contains(sv.viewport, blood2d.math.Vec2.new(x, y))
+    match act {
+        .Down => {
+            if inside && sv.drag_ptr < 0 {
+                sv.drag_ptr = pointer_id
+                sv.start_y = y
+                sv.last_y = y
+                sv.moved = 0u8
+            }
+            false
+        },
+        .Move => {
+            if pointer_id == sv.drag_ptr {
+                let dy = y - sv.last_y
+                sv.last_y = y
+                sv.scroll = blood2d.math.clamp_f32(sv.scroll - dy, 0.0, sv.max_scroll())
+                if blood2d.math.abs_f32(y - sv.start_y) > sv.drag_threshold {
+                    sv.moved = 1u8
+                }
+            }
+            false
+        },
+        .Up => {
+            if pointer_id == sv.drag_ptr {
+                let was_drag = sv.moved != 0u8
+                sv.drag_ptr = -1
+                sv.moved = 0u8
+                if !was_drag && inside {
+                    sv.has_tap = 1u8
+                    sv.tap_content_y = (y - sv.viewport.y) + sv.scroll
+                    return true
+                }
+            }
+            false
+        },
+        .Cancel => {
+            if pointer_id == sv.drag_ptr {
+                sv.drag_ptr = -1
+                sv.moved = 0u8
+            }
+            false
+        },
+        .Unknown => false,
+    }
+}
+
+/// Maps the most recent clean tap to a uniform vertical list item index (`-1` if in gap or none).
+pub fn ScrollView.consume_tap_item(mut sv: ScrollView, item_stride: f32, item_h: f32, item_count: u32) -> i32 {
+    if sv.has_tap == 0u8 || item_stride <= 0.0 {
+        return -1
+    }
+    sv.has_tap = 0u8
+    let idx = (sv.tap_content_y / item_stride).to_i32()
+    let local_y = sv.tap_content_y - idx.to_f32() * item_stride
+    if idx >= 0 && idx < item_count.to_i32() && local_y >= 0.0 && local_y <= item_h {
+        idx
+    } else {
+        -1
+    }
+}
+
+/// Emits a slim vertical scrollbar (`2` quads) inside `viewport` when content overflows.
+pub fn ScrollView.scrollbar_cmds(
+    sv: ScrollView,
+    vp: blood2d.math.Viewport,
+    mut out: [DrawCmd],
+    count: u64,
+    bar_x: f32,
+    bar_w: f32,
+    pad_y: f32,
+    track_color: blood2d.math.Color,
+    thumb_color: blood2d.math.Color,
+) -> u64 {
+    let max_sc = sv.max_scroll()
+    if max_sc <= 0.0 {
+        return count
+    }
+    let track_h = blood2d.math.max_f32(8.0, sv.viewport.h - pad_y * 2.0)
+    let thumb_h = blood2d.math.max_f32(20.0, track_h * (sv.viewport.h / sv.content_h))
+    let frac = sv.scroll / max_sc
+    let thumb_y = sv.viewport.y + pad_y + frac * (track_h - thumb_h)
+    let n = push_cmd(mut out, count, quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(bar_x, sv.viewport.y + pad_y, bar_w, track_h)), track_color))
+    push_cmd(mut out, n, quad_cmd(vp.to_screen_rect(blood2d.math.Rect.new(bar_x, thumb_y, bar_w, thumb_h)), thumb_color))
+}
+
+test "scroll view clamps scroll, separates drag from tap, and emits scrollbar" {
+    let sv = ScrollView.new(blood2d.math.Rect.new(20.0, 100.0, 400.0, 300.0), 900.0)
+    assert sv.max_scroll() == 600.0
+    assert sv.is_visible(0.0, 80.0)
+    assert !sv.is_visible(400.0, 80.0)
+
+    // Drag down-to-up scrolls forward and suppresses tap
+    assert !sv.apply_touch(0, 1, 100.0, 300.0)
+    assert !sv.apply_touch(2, 1, 100.0, 180.0)
+    assert !sv.apply_touch(1, 1, 100.0, 180.0)
+    assert sv.scroll == 120.0
+    assert sv.consume_tap_item(100.0, 84.0, 9u32) == -1
+
+    // Clean tap hits scrolled item index: (y=150 - top=100) + scroll=120 = 170 -> idx 1
+    assert !sv.apply_touch(0, 1, 100.0, 150.0)
+    assert sv.apply_touch(1, 1, 100.0, 153.0)
+    assert sv.consume_tap_item(100.0, 84.0, 9u32) == 1
+
+    // Tap inside gap returns -1 (190..199 is gap for stride=100, h=84)
+    sv.scroll_to(0.0)
+    assert !sv.apply_touch(0, 1, 100.0, 190.0)
+    assert sv.apply_touch(1, 1, 100.0, 190.0)
+    assert sv.consume_tap_item(100.0, 84.0, 9u32) == -1
+
+    // Over-scroll clamps
+    sv.scroll_to(9999.0)
+    assert sv.scroll == 600.0
+
+    let cmds: [DrawCmd; 8] = [DrawCmd {}; 8]
+    let vp = blood2d.math.Viewport.new(1080.0, 2340.0, 540.0, 960.0, .Contain)
+    let n = sv.scrollbar_cmds(vp, mut cmds, 0, 422.0, 4.0, 4.0, blood2d.math.Color.black(), blood2d.math.Color.white())
+    assert n == 2
+}

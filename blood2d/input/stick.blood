@@ -1,0 +1,177 @@
+namespace blood2d.input
+
+/// Zero-allocation floating or fixed virtual thumbstick for mobile 2D movement.
+/// Coordinates are in whichever space the caller passes (typically virtual UI coordinates).
+@repr(C) @derive(Copy)
+pub struct VirtualStick {
+    pub active: u32 = 0
+    pub pointer_id: i32 = -1
+    pub floating: u32 = 1
+    pub origin_x: f32 = 0.0
+    pub origin_y: f32 = 0.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub magnitude: f32 = 0.0
+    pub max_radius: f32 = 46.0
+    pub deadzone: f32 = 0.08
+}
+
+/// Creates a floating thumbstick that anchors wherever the finger presses down.
+pub fn VirtualStick.floating(max_radius: f32, deadzone: f32) -> VirtualStick {
+    VirtualStick {
+        floating: 1,
+        max_radius: if max_radius > 4.0 { max_radius } else { 46.0 },
+        deadzone: blood2d.math.clamp_f32(deadzone, 0.0, 0.9),
+    }
+}
+
+/// Creates a fixed-position thumbstick anchored at `(cx, cy)`.
+pub fn VirtualStick.fixed(cx: f32, cy: f32, max_radius: f32, deadzone: f32) -> VirtualStick {
+    VirtualStick {
+        floating: 0,
+        origin_x: cx,
+        origin_y: cy,
+        max_radius: if max_radius > 4.0 { max_radius } else { 46.0 },
+        deadzone: blood2d.math.clamp_f32(deadzone, 0.0, 0.9),
+    }
+}
+
+pub fn VirtualStick.is_active(s: VirtualStick) -> bool {
+    s.active != 0 && s.pointer_id >= 0
+}
+
+pub fn VirtualStick.vector(s: VirtualStick) -> blood2d.math.Vec2 {
+    blood2d.math.Vec2.new(s.dx, s.dy)
+}
+
+pub fn VirtualStick.knob_pos(s: VirtualStick) -> blood2d.math.Vec2 {
+    blood2d.math.Vec2.new(s.origin_x + s.dx * s.max_radius, s.origin_y + s.dy * s.max_radius)
+}
+
+pub fn VirtualStick.reset(mut s: VirtualStick) {
+    s.active = 0
+    s.pointer_id = -1
+    s.dx = 0.0
+    s.dy = 0.0
+    s.magnitude = 0.0
+}
+
+priv fn stick_update_axis(mut s: VirtualStick, x: f32, y: f32) {
+    let rx = x - s.origin_x
+    let ry = y - s.origin_y
+    let d = blood2d.math.sqrt_f32(rx * rx + ry * ry)
+    let norm = if s.max_radius > 0.0 { d / s.max_radius } else { 0.0 }
+    if norm <= s.deadzone || d <= 0.0001 {
+        s.dx = 0.0
+        s.dy = 0.0
+        s.magnitude = 0.0
+        return
+    }
+    let clamped = blood2d.math.min_f32(1.0, norm)
+    let scaled = (clamped - s.deadzone) / (1.0 - s.deadzone)
+    s.dx = (rx / d) * scaled
+    s.dy = (ry / d) * scaled
+    s.magnitude = scaled
+}
+
+/// Feeds a normalized touch event (`action`: 0=Down, 1=Up, 2=Move, 3=Cancel).
+/// Returns `true` if this stick consumed the event.
+pub fn VirtualStick.apply(mut s: VirtualStick, action: i32, pointer_id: i32, x: f32, y: f32) -> bool {
+    let act = touch_action_from_raw(action)
+    match act {
+        .Down => {
+            if s.active == 0 {
+                if s.floating != 0 {
+                    s.origin_x = x
+                    s.origin_y = y
+                    s.dx = 0.0
+                    s.dy = 0.0
+                    s.magnitude = 0.0
+                } else {
+                    let rx = x - s.origin_x
+                    let ry = y - s.origin_y
+                    if rx * rx + ry * ry > (s.max_radius * 1.5) * (s.max_radius * 1.5) {
+                        return false
+                    }
+                    stick_update_axis(mut s, x, y)
+                }
+                s.active = 1
+                s.pointer_id = pointer_id
+                return true
+            }
+            false
+        },
+        .Move => {
+            if s.active != 0 && s.pointer_id == pointer_id {
+                stick_update_axis(mut s, x, y)
+                return true
+            }
+            false
+        },
+        .Up => {
+            if s.active != 0 && s.pointer_id == pointer_id {
+                s.reset()
+                return true
+            }
+            false
+        },
+        .Cancel => {
+            if s.active != 0 && s.pointer_id == pointer_id {
+                s.reset()
+                return true
+            }
+            false
+        },
+        .Unknown => false,
+    }
+}
+
+/// Floating stick variant that only captures presses inside `bounds` (e.g. left half of screen).
+pub fn VirtualStick.apply_in_bounds(
+    mut s: VirtualStick,
+    action: i32,
+    pointer_id: i32,
+    x: f32,
+    y: f32,
+    bounds: blood2d.math.Rect,
+) -> bool {
+    let act = touch_action_from_raw(action)
+    if act is .Down && s.active == 0 && !blood2d.collision.rect_contains(bounds, blood2d.math.Vec2.new(x, y)) {
+        return false
+    }
+    s.apply(action, pointer_id, x, y)
+}
+
+test "virtual stick handles deadzone, clamping, pointer isolation, and fixed mode" {
+    let stick = VirtualStick.floating(50.0, 0.1)
+    assert !stick.is_active()
+
+    // Down anchors origin
+    assert stick.apply(0, 1, 100.0, 200.0)
+    assert stick.is_active() && stick.magnitude == 0.0
+
+    // Inside deadzone stays zero
+    assert stick.apply(2, 1, 103.0, 200.0)
+    assert stick.dx == 0.0 && stick.dy == 0.0 && stick.magnitude == 0.0
+
+    // Unrelated pointer is ignored
+    assert !stick.apply(2, 2, 200.0, 200.0)
+
+    // Beyond max_radius clamps magnitude to 1.0
+    assert stick.apply(2, 1, 190.0, 200.0)
+    assert blood2d.math.abs_f32(stick.dx - 1.0) < 0.001 && blood2d.math.abs_f32(stick.dy) < 0.001
+    let kp = stick.knob_pos()
+    assert blood2d.math.abs_f32(kp.x - 150.0) < 0.001 && blood2d.math.abs_f32(kp.y - 200.0) < 0.001
+
+    // Release resets
+    assert stick.apply(1, 1, 190.0, 200.0)
+    assert !stick.is_active() && stick.magnitude == 0.0
+
+    // Fixed mode ignores presses far outside its radius
+    let fixed = VirtualStick.fixed(80.0, 800.0, 40.0, 0.1)
+    assert !fixed.apply(0, 0, 300.0, 800.0)
+    assert fixed.apply(0, 0, 100.0, 800.0)
+    assert fixed.dx > 0.0
+    assert fixed.apply(3, 0, 0.0, 0.0)
+    assert !fixed.is_active()
+}

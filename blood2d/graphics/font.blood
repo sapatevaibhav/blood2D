@@ -246,7 +246,31 @@ pub fn BitmapFont.draw(
     n
 }
 
-/// Draws horizontally centered text around `center_x`.
+/// Computes the horizontal bearing offset for centered proportional SDF glyphs
+/// (glyphs sit centered inside their `cell_w` box, so the inked span is shifted right).
+priv fn sdf_center_shift(f: BitmapFont, text: [u8], scale: f32) -> f32 {
+    if f.has_metrics == 0 || f.is_sdf == 0 || text.len() == 0 {
+        return 0.0
+    }
+    let first_adv: f32 = 0.0
+    let last_adv: f32 = 0.0
+    let has_ink = false
+    for ch in text {
+        if ch == 32u8 || ch == 10u8 { continue }
+        let a = f.advance_for(ch)
+        if !has_ink {
+            first_adv = a
+            has_ink = true
+        }
+        last_adv = a
+    }
+    if !has_ink {
+        return 0.0
+    }
+    blood2d.math.max_f32(0.0, (f.cell_w - 0.5 * (first_adv + last_adv)) * 0.5) * scale
+}
+
+/// Draws horizontally centered text around `center_x` (compensates for proportional SDF cell padding).
 pub fn BitmapFont.draw_centered(
     f: BitmapFont,
     mut out: [DrawCmd],
@@ -258,7 +282,39 @@ pub fn BitmapFont.draw_centered(
     color: blood2d.math.Color,
 ) -> u64 {
     let w = f.measure_width(text, scale)
-    f.draw(mut out, count, text, center_x - w * 0.5, y, scale, color)
+    let shift = sdf_center_shift(f, text, scale)
+    f.draw(mut out, count, text, center_x - w * 0.5 - shift, y, scale, color)
+}
+
+/// Formats and draws a horizontally centered unsigned integer without heap allocation.
+pub fn BitmapFont.draw_u32_centered(
+    f: BitmapFont,
+    mut out: [DrawCmd],
+    count: u64,
+    value: u32,
+    center_x: f32,
+    y: f32,
+    scale: f32,
+    color: blood2d.math.Color,
+) -> u64 {
+    let buf: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let len: u64 = 0
+    if value == 0 {
+        buf[0] = 48u8
+        len = 1
+    } else {
+        let rev: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let v = value
+        while v > 0 && len < 10 {
+            rev[len] = (48u32 + (v % 10u32)).to_u8()
+            v /= 10u32
+            len += 1
+        }
+        for i in 0..len {
+            buf[i] = rev[len - 1 - i]
+        }
+    }
+    f.draw_centered(mut out, count, buf[..len], center_x, y, scale, color)
 }
 
 /// Draws text with a crisp drop shadow offset `(offset, offset)`.
@@ -364,4 +420,14 @@ test "offline font metrics enable proportional advances and wrap/measure" {
     let cmds: [DrawCmd; 16] = [DrawCmd {}; 16]
     let n = font.draw(mut cmds, 0, "AB", 0.0, 0.0, 1.0, blood2d.math.Color.white())
     assert n == 2 && cmds[1].x == 64.0
+
+    // Proportional SDF centering compensates for glyph left-padding inside cell_w.
+    let adv_sdf: [u16; 96] = [0u16; 96]
+    for i in 0..96u64 { adv_sdf[i] = 1536u16 } // 12.0 px advance in a 32 px cell
+    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv_sdf) == 0
+    let sdf_prop = BitmapFont.from_assets(table, "font_sdf.png")
+    let n_c = sdf_prop.draw_centered(mut cmds, 0, "O", 200.0, 10.0, 1.0, blood2d.math.Color.white())
+    assert n_c == 1 && blood2d.math.abs_f32((cmds[0].x + 16.0) - 200.0) < 0.01
+    let n_uc = sdf_prop.draw_u32_centered(mut cmds, 0, 42u32, 200.0, 10.0, 1.0, blood2d.math.Color.white())
+    assert n_uc == 2
 }

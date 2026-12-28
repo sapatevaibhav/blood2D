@@ -51,6 +51,10 @@ pub fn Color.from_hex(rgb: u32, a: f32) -> Color {
     Color { r, g, b, a }
 }
 
+pub const PI: f32 = 3.14159265
+pub const TWO_PI: f32 = 6.2831853
+pub const HALF_PI: f32 = 1.57079632
+
 pub fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
     if v < lo { lo } else if v > hi { hi } else { v }
 }
@@ -60,12 +64,107 @@ pub fn max_f32(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
 pub fn abs_f32(v: f32) -> f32 { if v < 0.0 { -v } else { v } }
 pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
+/// Pure-Blood Newton-Raphson square root for non-negative `f32`.
+pub fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 { return 0.0 }
+    let g = if x > 1.0 { x * 0.5 } else { 1.0 }
+    for _ in 0..12 {
+        g = 0.5 * (g + x / g)
+    }
+    g
+}
+
+/// Range-reduced Bhaskara/parabolic sine (`f32` radians).
+pub fn sin_f32(angle: f32) -> f32 {
+    let a = angle - (angle / TWO_PI).to_i32().to_f32() * TWO_PI
+    if a > PI { a -= TWO_PI }
+    if a < -PI { a += TWO_PI }
+    let y = 1.27323954 * a - 0.405284735 * a * abs_f32(a)
+    0.225 * (y * abs_f32(y) - y) + y
+}
+
+/// Range-reduced cosine (`f32` radians).
+pub fn cos_f32(angle: f32) -> f32 {
+    sin_f32(angle + HALF_PI)
+}
+
+/// Pure-Blood `atan2(dy, dx)` approximation (`f32` radians).
+pub fn atan2_f32(dy: f32, dx: f32) -> f32 {
+    let adx = abs_f32(dx)
+    let ady = abs_f32(dy)
+    if adx == 0.0 && ady == 0.0 {
+        return 0.0
+    }
+    let m = if adx > ady { adx } else { ady }
+    let s = if adx > ady { ady } else { adx }
+    let a = s / m
+    let sq = a * a
+    let r = ((-0.0464964749 * sq + 0.15931422) * sq - 0.327622764) * sq * a + a
+    if ady > adx { r = HALF_PI - r }
+    if dx < 0.0 { r = PI - r }
+    if dy < 0.0 { r = -r }
+    r
+}
+
+pub fn Vec2.length(v: Vec2) -> f32 { sqrt_f32(v.x * v.x + v.y * v.y) }
+
+pub fn Vec2.normalize(v: Vec2) -> Vec2 {
+    let len = v.length()
+    if len <= 0.00001 { Vec2.zero() } else { Vec2 { x: v.x / len, y: v.y / len } }
+}
+
+/// Zero-allocation deterministic PRNG (xorshift32).
+@repr(C) @derive(Copy)
+pub struct Rng {
+    pub state: u32 = 0x9E3779B9u32
+}
+
+pub fn Rng.new(seed: u32) -> Rng {
+    Rng { state: if seed == 0u32 { 0x9E3779B9u32 } else { seed } }
+}
+
+@overflow(wrap)
+pub fn Rng.next_u32(mut r: Rng) -> u32 {
+    let x = if r.state == 0u32 { 0x9E3779B9u32 } else { r.state }
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    r.state = if x == 0u32 { 0x9E3779B9u32 } else { x }
+    r.state
+}
+
+/// Returns a pseudo-random integer in `[0, max_exclusive)`.
+pub fn Rng.next_range(mut r: Rng, max_exclusive: u32) -> u32 {
+    if max_exclusive == 0u32 { 0u32 } else { r.next_u32() % max_exclusive }
+}
+
+/// Returns a pseudo-random `f32` in `[0.0, 1.0)`.
+pub fn Rng.next_f32(mut r: Rng) -> f32 {
+    (r.next_u32() & 0x00FFFFFFu32).to_f32() / 16777216.0
+}
+
+/// In-place Fisher-Yates shuffle for small index/card pools.
+pub fn Rng.shuffle_u8(mut r: Rng, mut items: [u8]) {
+    let n = items.len()
+    if n < 2u64 { return }
+    for i in 0..(n - 1u64) {
+        let span = (n - i).to_u32()
+        let j = i + r.next_range(span).to_u64()
+        let tmp = items[i]
+        items[i] = items[j]
+        items[j] = tmp
+    }
+}
+
 test "vec2, rect, and color math helpers" {
     let a = Vec2.new(3.0, 4.0)
     let b = Vec2.new(1.0, 2.0)
     assert Vec2.add(a, b) == Vec2.new(4.0, 6.0)
     assert Vec2.dot(a, b) == 11.0
     assert Vec2.len_sq(a) == 25.0
+    assert abs_f32(a.length() - 5.0) < 0.001
+    let an = a.normalize()
+    assert abs_f32(an.x - 0.6) < 0.001 && abs_f32(an.y - 0.8) < 0.001
 
     let r = Rect.new(10.0, 20.0, 100.0, 50.0)
     assert r.right() == 110.0
@@ -78,4 +177,39 @@ test "vec2, rect, and color math helpers" {
     assert c.b > 0.96 && c.b < 0.98
     assert clamp_f32(1.5, 0.0, 1.0) == 1.0
     assert lerp_f32(0.0, 10.0, 0.25) == 2.5
+}
+
+test "sqrt, trig, atan2, and deterministic rng helpers" {
+    assert sqrt_f32(0.0) == 0.0 && sqrt_f32(-4.0) == 0.0
+    assert abs_f32(sqrt_f32(9.0) - 3.0) < 0.001
+    assert abs_f32(sqrt_f32(2.0) - 1.4142) < 0.002
+
+    assert abs_f32(sin_f32(0.0)) < 0.002
+    assert abs_f32(sin_f32(HALF_PI) - 1.0) < 0.002
+    assert abs_f32(cos_f32(0.0) - 1.0) < 0.002
+    assert abs_f32(cos_f32(PI) + 1.0) < 0.002
+    assert abs_f32(sin_f32(10.0 * TWO_PI + HALF_PI) - 1.0) < 0.01
+
+    assert atan2_f32(0.0, 0.0) == 0.0
+    assert abs_f32(atan2_f32(0.0, 1.0)) < 0.002
+    assert abs_f32(atan2_f32(1.0, 0.0) - HALF_PI) < 0.002
+    assert abs_f32(atan2_f32(0.0, -1.0) - PI) < 0.002
+    assert abs_f32(atan2_f32(-1.0, 0.0) + HALF_PI) < 0.002
+
+    let rng = Rng.new(0u32)
+    let first = rng.next_u32()
+    let second = rng.next_u32()
+    assert first != second && first != 0u32
+    let f = rng.next_f32()
+    assert f >= 0.0 && f < 1.0
+    assert rng.next_range(7u32) < 7u32
+
+    let pool: [u8; 7] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8]
+    rng.shuffle_u8(mut pool[..])
+    let seen: [u8; 7] = [0u8; 7]
+    for v in pool {
+        assert v < 7u8
+        seen[v.to_u64()] = 1u8
+    }
+    for s in seen { assert s == 1u8 }
 }

@@ -482,51 +482,6 @@ priv fn sim_touch(mut s: GameState, action: i32, pointer_id: i32, sx: f32, sy: f
     }
 }
 
-priv fn draw_centered_sdf(
-    font: blood2d.graphics.BitmapFont,
-    mut out: [blood2d.graphics.DrawCmd],
-    count: u64,
-    text: [u8],
-    center_x: f32,
-    y: f32,
-    scale: f32,
-    color: blood2d.math.Color,
-) -> u64 {
-    // font_sdf.png glyphs sit ~9px from the left edge of each 32px cell.
-    let shift = if font.has_metrics != 0 && font.is_sdf != 0 { 9.0 * scale } else { 0.0 }
-    font.draw_centered(mut out, count, text, center_x - shift, y, scale, color)
-}
-
-priv fn draw_u32_centered_sdf(
-    font: blood2d.graphics.BitmapFont,
-    mut out: [blood2d.graphics.DrawCmd],
-    count: u64,
-    value: u32,
-    center_x: f32,
-    y: f32,
-    scale: f32,
-    color: blood2d.math.Color,
-) -> u64 {
-    let buf: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let len: u64 = 0
-    if value == 0 {
-        buf[0] = 48u8
-        len = 1
-    } else {
-        let rev: [u8; 10] = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        let v = value
-        while v > 0 && len < 10 {
-            rev[len] = (48u32 + (v % 10u32)).to_u8()
-            v /= 10u32
-            len += 1
-        }
-        for i in 0..len {
-            buf[i] = rev[len - 1 - i]
-        }
-    }
-    draw_centered_sdf(font, mut out, count, buf[..len], center_x, y, scale, color)
-}
-
 priv fn draw_button(
     font: blood2d.graphics.BitmapFont,
     vp: blood2d.math.Viewport,
@@ -544,7 +499,7 @@ priv fn draw_button(
     n = blood2d.graphics.rect_outline_cmds(mut out, n, rs, vp.to_screen_scale(2.0), border)
     let p = vp.virtual_to_screen(rect_v.x + rect_v.w * 0.5, rect_v.y + rect_v.h * 0.5 - 10.0)
     if font.valid() {
-        draw_centered_sdf(font, mut out, n, label, p.x, p.y, scale, text_c)
+        font.draw_centered(mut out, n, label, p.x, p.y, scale, text_c)
     } else {
         blood2d.graphics.draw_text_centered(mut out, n, label, p.x, p.y, scale * 3.0, text_c)
     }
@@ -749,16 +704,16 @@ priv fn build_draw_commands(
     if cur == SCENE_MENU {
         let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 290.0)
         if font.valid() {
-            n = draw_centered_sdf(font, mut out, n, "LANE RUNNER", tp.x, tp.y, t_scale, cyan)
+            n = font.draw_centered(mut out, n, "LANE RUNNER", tp.x, tp.y, t_scale, cyan)
             let sp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 365.0)
-            n = draw_centered_sdf(font, mut out, n, "Swipe L/R lanes - Up jump", sp.x, sp.y, sm_scale, slate)
+            n = font.draw_centered(mut out, n, "Swipe L/R lanes - Up jump", sp.x, sp.y, sm_scale, slate)
         }
         n = draw_button(font, vp, mut out, n, play_btn(), "PLAY", btn_bg, cyan, green, b_scale)
         n = draw_button(font, vp, mut out, n, levels_btn(), "LEVELS", btn_bg, divider, slate, b_scale)
     } else if cur == SCENE_LEVEL_SELECT {
         let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 220.0)
         if font.valid() {
-            n = draw_centered_sdf(font, mut out, n, "SELECT LEVEL", tp.x, tp.y, t_scale * 0.85, cyan)
+            n = font.draw_centered(mut out, n, "SELECT LEVEL", tp.x, tp.y, t_scale * 0.85, cyan)
         }
         for i in 0..MAX_LEVELS {
             let lvl = i + 1u32
@@ -772,10 +727,10 @@ priv fn build_draw_commands(
                 let sub = if unlocked { "BEST:" } else { "LOCKED" }
                 let sp = vp.virtual_to_screen(cr.x + cr.w * 0.5, cr.y + 62.0)
                 if unlocked {
-                    n = draw_centered_sdf(font, mut out, n, sub, sp.x - 24.0, sp.y, sm_scale * 0.82, muted)
+                    n = font.draw_centered(mut out, n, sub, sp.x - 24.0, sp.y, sm_scale * 0.82, muted)
                     n = font.draw_u32(mut out, n, level_best(s, lvl), sp.x + 12.0, sp.y, sm_scale * 0.82, green)
                 } else {
-                    n = draw_centered_sdf(font, mut out, n, sub, sp.x, sp.y, sm_scale * 0.82, muted)
+                    n = font.draw_centered(mut out, n, sub, sp.x, sp.y, sm_scale * 0.82, muted)
                 }
             }
         }
@@ -790,9 +745,9 @@ priv fn build_draw_commands(
         let bot_lbl = if cur == SCENE_PAUSED { "MENU" } else { "LEVELS" }
         if font.valid() {
             let tp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 360.0)
-            n = draw_centered_sdf(font, mut out, n, title, tp.x, tp.y, t_scale * 0.78, border)
+            n = font.draw_centered(mut out, n, title, tp.x, tp.y, t_scale * 0.78, border)
             let sp = vp.virtual_to_screen(VIRTUAL_W * 0.5, 420.0)
-            n = draw_u32_centered_sdf(font, mut out, n, s.score, sp.x, sp.y, b_scale * 0.9, gold)
+            n = font.draw_u32_centered(mut out, n, s.score, sp.x, sp.y, b_scale * 0.9, gold)
         }
         n = draw_button(font, vp, mut out, n, modal_btn_top(), top_lbl, btn_bg, border, border, b_scale * 0.85)
         n = draw_button(font, vp, mut out, n, modal_btn_bot(), bot_lbl, btn_bg, divider, slate, b_scale * 0.85)
