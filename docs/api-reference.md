@@ -1,6 +1,6 @@
 # Blood2D API & CLI Reference
 
-Pre-alpha reference matching **Blood `0.0.22`** and **C ABI v11**.
+Pre-alpha reference matching **Blood `0.0.25`** and **C ABI v11**.
 
 ## CLI (`tools/blood2d`)
 
