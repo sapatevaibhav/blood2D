@@ -1,5 +1,6 @@
 Package {
     name: "blood2d"
+    version: "0.1.0"
     ffi: Ffi {
         symbols: ["blood2d_state_slot", "blood2d_asset_slot"]
         common: Link {

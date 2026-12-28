@@ -1,5 +1,6 @@
 Package {
     name: "gem_catcher"
+    version: "0.1.0"
     deps: [
         Dep { name: "blood2d", allow_ffi: true }
     ]

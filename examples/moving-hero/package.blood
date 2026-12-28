@@ -1,5 +1,6 @@
 Package {
     name: "moving_hero"
+    version: "0.5.0"
     deps: [
         Dep { name: "blood2d", allow_ffi: true }
     ]
