@@ -1,0 +1,312 @@
+namespace blood2d.tile
+
+/// Maximum tile count supported by stack-allocated BFS queue buffers (`23x23`).
+pub const MAX_BFS_CELLS: u64 = 529
+
+/// Reads tile id at grid coordinates `(tx, ty)`. Out-of-bounds coordinates return `wall_tile`.
+pub fn tile_at(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tx: i32,
+    ty: i32,
+    wall_tile: u8,
+) -> u8 {
+    if tx < 0 || ty < 0 || tx >= map_w.to_i32() || ty >= map_h.to_i32() {
+        return wall_tile
+    }
+    let idx = (ty.to_u32() * map_w + tx.to_u32()).to_u64()
+    if idx >= map.len() { wall_tile } else { map[idx] }
+}
+
+/// Returns `true` if any corner of the AABB `[wx - r, wx + r] x [wy - r, wy + r]` touches `wall_tile`.
+pub fn is_solid(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    wx: f32,
+    wy: f32,
+    radius: f32,
+    wall_tile: u8,
+) -> bool {
+    if tile_sz <= 0.0 { return true }
+    let x0 = ((wx - radius) / tile_sz).to_i32()
+    let y0 = ((wy - radius) / tile_sz).to_i32()
+    let x1 = ((wx + radius) / tile_sz).to_i32()
+    let y1 = ((wy + radius) / tile_sz).to_i32()
+    tile_at(map, map_w, map_h, x0, y0, wall_tile) == wall_tile ||
+    tile_at(map, map_w, map_h, x1, y0, wall_tile) == wall_tile ||
+    tile_at(map, map_w, map_h, x0, y1, wall_tile) == wall_tile ||
+    tile_at(map, map_w, map_h, x1, y1, wall_tile) == wall_tile
+}
+
+/// Axis-separated wall sliding with doorway corner-slip nudging so entities glide past edges.
+pub fn move_with_slide(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    wx: f32,
+    wy: f32,
+    dx: f32,
+    dy: f32,
+    radius: f32,
+    wall_tile: u8,
+) -> blood2d.math.Vec2 {
+    let nx = wx + dx
+    let ny = wy + dy
+    let fx = wx
+    let fy = wy
+    let probe = tile_sz * 0.25
+    if !is_solid(map, map_w, map_h, tile_sz, nx, wy, radius, wall_tile) {
+        fx = nx
+    } else if blood2d.math.abs_f32(dx) > 0.05 && blood2d.math.abs_f32(dy) < blood2d.math.abs_f32(dx) * 0.6 {
+        let nudge = blood2d.math.abs_f32(dx) * 0.85
+        if !is_solid(map, map_w, map_h, tile_sz, nx, wy - probe, radius, wall_tile) &&
+           !is_solid(map, map_w, map_h, tile_sz, wx, wy - nudge, radius, wall_tile) {
+            fy = wy - nudge
+        } else if !is_solid(map, map_w, map_h, tile_sz, nx, wy + probe, radius, wall_tile) &&
+                  !is_solid(map, map_w, map_h, tile_sz, wx, wy + nudge, radius, wall_tile) {
+            fy = wy + nudge
+        }
+    }
+    if !is_solid(map, map_w, map_h, tile_sz, fx, ny, radius, wall_tile) {
+        fy = ny
+    } else if blood2d.math.abs_f32(dy) > 0.05 && blood2d.math.abs_f32(dx) < blood2d.math.abs_f32(dy) * 0.6 {
+        let nudge = blood2d.math.abs_f32(dy) * 0.85
+        if !is_solid(map, map_w, map_h, tile_sz, fx - probe, ny, radius, wall_tile) &&
+           !is_solid(map, map_w, map_h, tile_sz, fx - nudge, wy, radius, wall_tile) {
+            fx = fx - nudge
+        } else if !is_solid(map, map_w, map_h, tile_sz, fx + probe, ny, radius, wall_tile) &&
+                  !is_solid(map, map_w, map_h, tile_sz, fx + nudge, wy, radius, wall_tile) {
+            fx = fx + nudge
+        }
+    }
+    blood2d.math.Vec2.new(fx, fy)
+}
+
+/// Perpendicular-clearance raymarch line-of-sight check (prevents shots/vision clipping wall corners).
+pub fn has_los_wide(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    pad: f32,
+    wall_tile: u8,
+) -> bool {
+    if tile_sz <= 0.0 { return false }
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let d = blood2d.math.sqrt_f32(dx * dx + dy * dy)
+    if d < 1.0 { return true }
+    let step_len = blood2d.math.max_f32(4.0, tile_sz * 0.11)
+    let steps = (d / step_len).to_i32()
+    if steps < 5 { steps = 5 }
+    let inv = 1.0 / steps.to_f32()
+    let nx = (-dy / d) * pad
+    let ny = (dx / d) * pad
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() * inv
+        let sx = x0 + dx * t
+        let sy = y0 + dy * t
+        if tile_at(map, map_w, map_h, (sx / tile_sz).to_i32(), (sy / tile_sz).to_i32(), wall_tile) == wall_tile {
+            return false
+        }
+        if pad > 0.0 {
+            if tile_at(map, map_w, map_h, ((sx + nx) / tile_sz).to_i32(), ((sy + ny) / tile_sz).to_i32(), wall_tile) == wall_tile {
+                return false
+            }
+            if tile_at(map, map_w, map_h, ((sx - nx) / tile_sz).to_i32(), ((sy - ny) / tile_sz).to_i32(), wall_tile) == wall_tile {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Standard narrow-clearance line-of-sight check (`pad = 3.0` world units).
+pub fn has_los(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    wall_tile: u8,
+) -> bool {
+    has_los_wide(map, map_w, map_h, tile_sz, x0, y0, x1, y1, 3.0, wall_tile)
+}
+
+/// Marks a square `(2 * radius_tiles + 1)^2` region centered on `(wx, wy)` as explored (`1u8`).
+pub fn reveal_fog(
+    mut fog: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    wx: f32,
+    wy: f32,
+    radius_tiles: u32,
+) {
+    if tile_sz <= 0.0 { return }
+    let cx = (wx / tile_sz).to_i32()
+    let cy = (wy / tile_sz).to_i32()
+    let r = radius_tiles.to_i32()
+    let span = (radius_tiles * 2u32 + 1u32).to_u64()
+    let mw = map_w.to_i32()
+    let mh = map_h.to_i32()
+    for dy in 0..span {
+        for dx in 0..span {
+            let tx = cx + (dx.to_i32() - r)
+            let ty = cy + (dy.to_i32() - r)
+            if tx >= 0 && ty >= 0 && tx < mw && ty < mh {
+                let idx = (ty.to_u32() * map_w + tx.to_u32()).to_u64()
+                if idx < fog.len() { fog[idx] = 1u8 }
+            }
+        }
+    }
+}
+
+/// Computes shortest walkable tile distances from goal tile `(gx, gy)` into `dist`.
+/// Unreachable tiles remain `-1`. Supports grids up to `MAX_BFS_CELLS` (`529`, e.g. `23x23`).
+pub fn fill_bfs_dist(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    gx: i32,
+    gy: i32,
+    wall_tile: u8,
+    mut dist: [i16],
+) {
+    let cells = (map_w * map_h).to_u64()
+    let limit = if cells > dist.len() { dist.len() } else { cells }
+    for i in 0..limit { dist[i] = -1 }
+    if cells == 0 || cells > MAX_BFS_CELLS || cells > dist.len() { return }
+    let mw = map_w.to_i32()
+    let mh = map_h.to_i32()
+    if gx < 0 || gy < 0 || gx >= mw || gy >= mh { return }
+    if tile_at(map, map_w, map_h, gx, gy, wall_tile) == wall_tile { return }
+
+    let qx: [i32; 529] = [0; 529]
+    let qy: [i32; 529] = [0; 529]
+    let head: u64 = 0
+    let tail: u64 = 0
+    let gidx = (gy.to_u32() * map_w + gx.to_u32()).to_u64()
+    dist[gidx] = 0
+    qx[tail] = gx
+    qy[tail] = gy
+    tail += 1
+
+    while head < tail {
+        let cx = qx[head]
+        let cy = qy[head]
+        head += 1
+        let cd = dist[(cy.to_u32() * map_w + cx.to_u32()).to_u64()]
+        for dir in 0..4u32 {
+            let nx = if dir == 0u32 { cx + 1 } else if dir == 1u32 { cx - 1 } else { cx }
+            let ny = if dir == 2u32 { cy + 1 } else if dir == 3u32 { cy - 1 } else { cy }
+            if nx < 0 || ny < 0 || nx >= mw || ny >= mh { continue }
+            let nidx = (ny.to_u32() * map_w + nx.to_u32()).to_u64()
+            if dist[nidx] != -1 { continue }
+            if tile_at(map, map_w, map_h, nx, ny, wall_tile) == wall_tile { continue }
+            dist[nidx] = cd + 1
+            qx[tail] = nx
+            qy[tail] = ny
+            tail += 1
+        }
+    }
+}
+
+/// Returns a unit direction toward the center of the lowest-distance orthogonal neighbor tile.
+/// Returns `Vec2.zero()` when unreachable or farther than `max_steps` tiles.
+pub fn bfs_next_dir(
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    dist: [i16],
+    wx: f32,
+    wy: f32,
+    max_steps: i16,
+) -> blood2d.math.Vec2 {
+    if tile_sz <= 0.0 { return blood2d.math.Vec2.zero() }
+    let mw = map_w.to_i32()
+    let mh = map_h.to_i32()
+    let cx = (wx / tile_sz).to_i32()
+    let cy = (wy / tile_sz).to_i32()
+    if cx < 0 || cy < 0 || cx >= mw || cy >= mh {
+        return blood2d.math.Vec2.zero()
+    }
+    let cidx = (cy.to_u32() * map_w + cx.to_u32()).to_u64()
+    if cidx >= dist.len() { return blood2d.math.Vec2.zero() }
+    let cur_d = dist[cidx]
+    if cur_d <= 0 || cur_d > max_steps {
+        return blood2d.math.Vec2.zero()
+    }
+    let best_d = cur_d
+    let bx = cx
+    let by = cy
+    let found = false
+    for dir in 0..4u32 {
+        let nx = if dir == 0u32 { cx + 1 } else if dir == 1u32 { cx - 1 } else { cx }
+        let ny = if dir == 2u32 { cy + 1 } else if dir == 3u32 { cy - 1 } else { cy }
+        if nx < 0 || ny < 0 || nx >= mw || ny >= mh { continue }
+        let nidx = (ny.to_u32() * map_w + nx.to_u32()).to_u64()
+        if nidx >= dist.len() { continue }
+        let nd = dist[nidx]
+        if nd >= 0 && nd < best_d {
+            best_d = nd
+            bx = nx
+            by = ny
+            found = true
+        }
+    }
+    if !found { return blood2d.math.Vec2.zero() }
+    let tx = bx.to_f32() * tile_sz + tile_sz * 0.5
+    let ty = by.to_f32() * tile_sz + tile_sz * 0.5
+    blood2d.math.Vec2.new(tx - wx, ty - wy).normalize()
+}
+
+test "tile collision, wide los, corner-slip, fog reveal, and bfs pathfinding" {
+    // 5x5 room with a horizontal wall at row 2 leaving a doorway only at col 3.
+    let map: [u8; 25] = [
+        1u8, 1u8, 1u8, 1u8, 1u8,
+        1u8, 0u8, 0u8, 0u8, 1u8,
+        1u8, 1u8, 1u8, 0u8, 1u8,
+        1u8, 0u8, 0u8, 0u8, 1u8,
+        1u8, 1u8, 1u8, 1u8, 1u8,
+    ]
+    let fog: [u8; 25] = [0u8; 25]
+    let dist: [i16; 25] = [-1; 25]
+    let sz: f32 = 32.0
+
+    assert tile_at(map[..], 5u32, 5u32, -1, 0, 1u8) == 1u8
+    assert tile_at(map[..], 5u32, 5u32, 3, 2, 1u8) == 0u8
+    assert is_solid(map[..], 5u32, 5u32, sz, 1.5 * sz, 2.5 * sz, 8.0, 1u8)
+    assert !is_solid(map[..], 5u32, 5u32, sz, 3.5 * sz, 2.5 * sz, 8.0, 1u8)
+
+    // Wide LOS blocked across the wall at col 1, clear through the doorway at col 3.
+    assert !has_los_wide(map[..], 5u32, 5u32, sz, 1.5 * sz, 1.5 * sz, 1.5 * sz, 3.5 * sz, 4.0, 1u8)
+    assert has_los_wide(map[..], 5u32, 5u32, sz, 3.5 * sz, 1.5 * sz, 3.5 * sz, 3.5 * sz, 4.0, 1u8)
+
+    // Doorway sliding does not enter solid tile.
+    let sl = move_with_slide(map[..], 5u32, 5u32, sz, 1.5 * sz, 1.5 * sz, 0.0, 20.0, 8.0, 1u8)
+    assert !is_solid(map[..], 5u32, 5u32, sz, sl.x, sl.y, 8.0, 1u8)
+
+    // Fog reveal marks neighboring tiles explored.
+    reveal_fog(mut fog[..], 5u32, 5u32, sz, 1.5 * sz, 1.5 * sz, 1u32)
+    assert fog[0] == 1u8 && fog[6] == 1u8 && fog[24] == 0u8
+
+    // BFS routes around the wall from (1, 3) to goal (1, 1) via doorway (3, 2) -> initial step is right (+x).
+    fill_bfs_dist(map[..], 5u32, 5u32, 1, 1, 1u8, mut dist[..])
+    assert dist[6] == 0 && dist[16] == 6
+    let step = bfs_next_dir(5u32, 5u32, sz, dist[..], 1.5 * sz, 3.5 * sz, 10)
+    assert step.x > 0.9 && blood2d.math.abs_f32(step.y) < 0.01
+    let far = bfs_next_dir(5u32, 5u32, sz, dist[..], 1.5 * sz, 3.5 * sz, 3)
+    assert far.x == 0.0 && far.y == 0.0
+}

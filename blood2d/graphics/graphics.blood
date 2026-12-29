@@ -8,6 +8,10 @@ pub const CMD_CLIP_SET: u32 = 3
 /// Control command: resets hardware scissor/clip rectangle to the full viewport.
 pub const CMD_CLIP_RESET: u32 = 4
 
+/// Maximum number of draw commands accepted per frame by the native Android host (`game_jni.cpp`).
+/// Cull off-screen tiles and keep minimap/particle counts within this budget to avoid truncation.
+pub const MAX_DRAW_CMDS: u64 = 2048
+
 /// DrawCmd flag: atlas sub-rect is stored rotated 90° clockwise (renderer remaps UV corners).
 pub const UV_FLAG_ROTATED_CW: u32 = 1
 /// DrawCmd flag: mirror texture horizontally.
