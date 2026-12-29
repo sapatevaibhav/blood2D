@@ -32,3 +32,9 @@ captures/
 *.iml
 .DS_Store
 *~
+
+# Local agent instructions & planning docs
+.agents/
+AGENTS.md
+CLAUDE.md
+plan.md

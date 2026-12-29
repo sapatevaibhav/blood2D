@@ -57,6 +57,7 @@ No visual editor, no JS runtime, no WebView, no third-party engine wrapper.
   <a href="#what-you-get">Modules</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="docs/api-reference.md">API Reference</a> ·
+  <a href="docs/cookbook.md">Cookbook</a> ·
   <a href="#status--limits">Status</a>
 </p>
 
@@ -116,15 +117,16 @@ APKs and AABs export to `build/outputs/apk/` and `build/outputs/aab/` (override 
 
 | Module | Contents |
 | --- | --- |
-| `blood2d/math` | `Vec2`, `Rect`, `Color`, `Viewport` (`Contain`/`Cover`/`Stretch`), `SafeInsets`, `Camera2D` |
+| `blood2d/math` | `Vec2`, `Rect`, `Color`, `Rng`, trig helpers, `Viewport` (`Contain`/`Cover`/`Stretch`), `SafeInsets`, `Camera2D` |
 | `blood2d/collision` | AABB, `Circle`, and rect–circle overlap checks |
-| `blood2d/input` | 4-pointer `TouchTracker` + `GestureDetector` (`Tap`, `Drag`, 4-way `Swipe`) |
+| `blood2d/tile` | Tilemap solidity, swept-AABB line-of-sight (`has_bullet_path`), BFS pathfinding |
+| `blood2d/input` | 4-pointer `TouchTracker`, `GestureDetector` (`Tap`, `Drag`, 4-way `Swipe`), `VirtualStick` |
 | `blood2d/scene` | `SceneStack` (depth `8`), fade `Transition`, and `SceneKind` |
-| `blood2d/core` | Clamped `dt`, `FrameSnapshot` (ABI v11), `Timer`, `Tween`, easing, `SaveStore` (`B2DS`) |
-| `blood2d/graphics` | `DrawCmd` (`72` B: rotation, pivot, flip), scissor clipping, shapes, `BitmapFont`, SDF text, buttons |
+| `blood2d/core` | Clamped `dt`, `FrameSnapshot` (ABI v12), `Timer`, `Tween`, easing, `SaveStore` (`B2DS`) |
+| `blood2d/graphics` | `DrawCmd` (`72` B: rotation, pivot, flip), `custom_cmd`, scissor clipping, `ScrollView`, shapes, `BitmapFont`, SDF text |
 | `blood2d/animation` | `LoopMode`, `Clip`, and `AnimPlayer` (frame events) |
 | `blood2d/audio` | Batched `AudioState`, `12` SFX voices, looping `.wav` music, volume & mute |
-| `blood2d/assets` | Aseprite decoder (zlib + tags), `AssetTable` (`64` assets, `256` frames, `64` tags, `4` fonts) |
+| `blood2d/assets` | Aseprite decoder (zlib + tags), `AssetTable` (`64` assets, `256` frames, `48` tags, `4` fonts), optional KTX1 ASTC/ETC2 & deferred pages |
 
 ## Architecture
 
@@ -155,7 +157,7 @@ blood2d/          Framework SDK in Blood (+ csrc/game_slot.c)
 runtime/android/  Clean Android host template (Kotlin, C++17 JNI, Gradle wrapper)
 tools/            blood2d CLI, offline asset packer, and Android build script
 docs/             API reference, benchmarks, and README screenshots
-examples/         moving-hero, gem-catcher, and lane-runner
+examples/         moving-hero, gem-catcher, lane-runner, and bloodwave (showcase link)
 workspace.blood   Pinned Blood 0.0.26 workspace
 ```
 
@@ -163,7 +165,7 @@ workspace.blood   Pinned Blood 0.0.26 workspace
 
 - **Platform:** Android `arm64-v8a` only (API 28+); no iOS, desktop, or `x86_64` emulator ABI.
 - **Tested devices:** **OnePlus CPH2793** (Adreno 825, Android 16, 120 Hz), **vivo V2247** (Adreno 610, Android 15, 60 Hz), **Xiaomi M1906G7I** (Mali-G76 MC4, Android 11, 60 Hz), and **Xiaomi M2010J19SG** (Adreno 610, Android 16, `1080×2340` @ 60 Hz). Active `VK_LAYER_KHRONOS_validation` passes with **0 errors / 0 warnings** on both Adreno 825 and Mali-G76 MC4.
-- **Asset limits:** Up to `64` named assets, `256` frames, `64` animation tags, and `4` font metric tables per game (multi-page `atlas_*.png` output via `tools/pack-assets.py`).
+- **Asset limits:** Up to `64` named assets, `256` frames, `48` animation tags, and `4` font metric tables per game (multi-page `atlas_*.png` output via `tools/pack-assets.py`).
 - **Pre-alpha toolchain:** Blood `v0.0.26` expects breaking changes before `1.0`.
 
 ## Contributing & License

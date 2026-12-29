@@ -144,6 +144,37 @@ pub fn has_los(
     has_los_wide(map, map_w, map_h, tile_sz, x0, y0, x1, y1, 3.0, wall_tile)
 }
 
+/// Exact swept-AABB bullet clearance check matching `is_solid(..., radius)`.
+/// If this returns `true`, a projectile of radius <= `radius` clears every wall corner.
+pub fn has_bullet_path(
+    map: [u8],
+    map_w: u32,
+    map_h: u32,
+    tile_sz: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    radius: f32,
+    wall_tile: u8,
+) -> bool {
+    if tile_sz <= 0.0 { return false }
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let d = blood2d.math.sqrt_f32(dx * dx + dy * dy)
+    if d < 1.0 { return !is_solid(map, map_w, map_h, tile_sz, x0, y0, radius, wall_tile) }
+    let steps = (d / 4.0).to_i32()
+    if steps < 6 { steps = 6 }
+    let inv = 1.0 / steps.to_f32()
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() * inv
+        if is_solid(map, map_w, map_h, tile_sz, x0 + dx * t, y0 + dy * t, radius, wall_tile) {
+            return false
+        }
+    }
+    true
+}
+
 /// Marks a square `(2 * radius_tiles + 1)^2` region centered on `(wx, wy)` as explored (`1u8`).
 pub fn reveal_fog(
     mut fog: [u8],
@@ -267,6 +298,16 @@ pub fn bfs_next_dir(
         }
     }
     if !found { return blood2d.math.Vec2.zero() }
+    // Align onto the current tile's perpendicular centerline before entering the neighbor
+    // tile so entities never snag diagonally on pillar corners.
+    let cur_tx = cx.to_f32() * tile_sz + tile_sz * 0.5
+    let cur_ty = cy.to_f32() * tile_sz + tile_sz * 0.5
+    if bx != cx && blood2d.math.abs_f32(wy - cur_ty) > tile_sz * 0.11 {
+        return blood2d.math.Vec2.new(0.0, if wy < cur_ty { 1.0 } else { -1.0 })
+    }
+    if by != cy && blood2d.math.abs_f32(wx - cur_tx) > tile_sz * 0.11 {
+        return blood2d.math.Vec2.new(if wx < cur_tx { 1.0 } else { -1.0 }, 0.0)
+    }
     let tx = bx.to_f32() * tile_sz + tile_sz * 0.5
     let ty = by.to_f32() * tile_sz + tile_sz * 0.5
     blood2d.math.Vec2.new(tx - wx, ty - wy).normalize()
@@ -309,4 +350,12 @@ test "tile collision, wide los, corner-slip, fog reveal, and bfs pathfinding" {
     assert step.x > 0.9 && blood2d.math.abs_f32(step.y) < 0.01
     let far = bfs_next_dir(5u32, 5u32, sz, dist[..], 1.5 * sz, 3.5 * sz, 3)
     assert far.x == 0.0 && far.y == 0.0
+
+    // Off-center entity aligns to centerline before stepping horizontally to avoid corner snagging.
+    let align_step = bfs_next_dir(5u32, 5u32, sz, dist[..], 1.5 * sz, 3.85 * sz, 10)
+    assert align_step.x == 0.0 && align_step.y < -0.9
+
+    // Swept-AABB bullet path blocks wall corners and allows clear corridors.
+    assert !has_bullet_path(map[..], 5u32, 5u32, sz, 1.5 * sz, 1.5 * sz, 1.5 * sz, 3.5 * sz, 3.5, 1u8)
+    assert has_bullet_path(map[..], 5u32, 5u32, sz, 3.5 * sz, 1.5 * sz, 3.5 * sz, 3.5 * sz, 3.5, 1u8)
 }

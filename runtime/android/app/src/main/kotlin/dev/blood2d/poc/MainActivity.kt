@@ -15,6 +15,18 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Log concise structured context on uncaught JVM crashes before handing off to Android.
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            Log.e(
+                "Blood2DCrash",
+                "Uncaught exception on thread=${thread.name} abi=${BloodBridge.EXPECTED_ABI_VERSION} " +
+                    "app=${BuildConfig.APPLICATION_ID} v=${BuildConfig.VERSION_NAME}: ${throwable.message}",
+                throwable,
+            )
+            prevHandler?.uncaughtException(thread, throwable)
+        }
+
         val useVulkan = BackendFactory.selectMode(intent?.getStringExtra("backend"))
         val stressSprites = intent?.getIntExtra("sprites", 0)?.coerceIn(0, DrawBatch.MAX_COMMANDS) ?: 0
         val renderer = BackendFactory.create(useVulkan)

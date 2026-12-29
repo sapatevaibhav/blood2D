@@ -69,6 +69,8 @@ class SurfaceHost(
     private val saveTmpFile = java.io.File(context.filesDir, "blood2d_save.tmp")
     private val saveBuf = ByteArray(BloodBridge.SAVE_MAX_BYTES)
     private var saveLoaded = false
+    @Volatile private var lastPhase = "created"
+    @Volatile private var slowFrameWarnedAtMs = 0L
 
     private val vkFrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -79,6 +81,15 @@ class SurfaceHost(
             h.post {
                 try {
                     if (vkRunning && vkSurfaceActive) stepAndRender(System.nanoTime())
+                } catch (t: Throwable) {
+                    Log.e(
+                        CRASH_TAG,
+                        "Fatal error on ${Thread.currentThread().name} phase=$lastPhase " +
+                            "backend=${renderer.backendName} surface=${surfaceWidth}x${surfaceHeight} " +
+                            "abi=${BloodBridge.EXPECTED_ABI_VERSION}: ${t.message}",
+                        t,
+                    )
+                    throw t
                 } finally {
                     vkFramePending.set(false)
                 }
@@ -287,8 +298,10 @@ class SurfaceHost(
 
         val submitStart = System.nanoTime()
         if (safeInsetsDirty) {
+            lastPhase = "set_safe_insets"
             pushSafeInsets()
         }
+        lastPhase = "touch_drain"
         while (true) {
             val t = pendingTouches.poll() ?: break
             BloodBridge.nativeTouch(t.action, t.pointerId, t.x, t.y)
@@ -297,12 +310,31 @@ class SurfaceHost(
                 Log.i(TAG, "Touch handled in Blood: lagMs=$lagMs ptr=${t.pointerId}")
             }
         }
+        lastPhase = "game_update"
         BloodBridge.nativeUpdate(dtSec)
+        lastPhase = "read_batch"
         val cmdCount = BloodBridge.readDrawBatch(drawBatch)
+        lastPhase = "read_snapshot"
         BloodBridge.readSnapshot(frameState)
-        if (stressSprites == 0) audio.applyFrame(frameState)
+        if (stressSprites == 0) {
+            lastPhase = "audio_apply"
+            audio.applyFrame(frameState)
+        }
+        lastPhase = "render_batch"
         renderer.renderBatch(surfaceWidth, surfaceHeight, drawBatch)
+        lastPhase = "idle"
         val submitMs = (System.nanoTime() - submitStart) / 1_000_000.0
+        if (submitMs > SLOW_FRAME_WARN_MS) {
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - slowFrameWarnedAtMs > SLOW_FRAME_LOG_COOLDOWN_MS) {
+                slowFrameWarnedAtMs = nowMs
+                Log.w(
+                    TAG,
+                    "Slow frame: submitMs=${"%.1f".format(submitMs)} cmds=$cmdCount " +
+                        "backend=${renderer.backendName} surface=${surfaceWidth}x${surfaceHeight}",
+                )
+            }
+        }
 
         hud.recordFrame(
             dtSec = dtSec,
@@ -418,5 +450,8 @@ class SurfaceHost(
 
     companion object {
         private const val TAG = "Blood2D"
+        private const val CRASH_TAG = "Blood2DCrash"
+        private const val SLOW_FRAME_WARN_MS = 200.0
+        private const val SLOW_FRAME_LOG_COOLDOWN_MS = 2000L
     }
 }

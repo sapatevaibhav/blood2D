@@ -9,6 +9,7 @@
 namespace {
 
 constexpr const char* kTag = "Blood2D";
+constexpr const char* kCrashTag = "Blood2DCrash";
 constexpr size_t kMaxDrawCmds = 2048;
 constexpr int32_t kFloatsPerCmd = 15; // x, y, w, h, u0, v0, u1, v1, r, g, b, a, rotation, pivot_x, pivot_y
 constexpr int32_t kIntsPerCmd = 3;    // tex_id, kind, flags
@@ -17,6 +18,7 @@ constexpr int32_t kIntsPerCmd = 3;    // tex_id, kind, flags
 blood2d_graphics_DrawCmd g_cmds[kMaxDrawCmds];
 jfloat g_float_buf[kMaxDrawCmds * kFloatsPerCmd];
 jint g_int_buf[kMaxDrawCmds * kIntsPerCmd];
+uint32_t g_last_abi = 0;
 
 bool check_trap(JNIEnv* env, const char* op) {
     const int32_t code = blood_last_trap_code();
@@ -24,15 +26,17 @@ bool check_trap(JNIEnv* env, const char* op) {
         return false;
     }
     const char* raw_msg = blood_last_trap_msg();
-    char buf[256];
+    char buf[384];
     snprintf(
         buf,
         sizeof(buf),
-        "Blood trap in %s (code=%d): %s",
+        "Blood trap op=%s code=%d abi=%u msg=%s",
         op,
         code,
+        g_last_abi,
         (raw_msg != nullptr && raw_msg[0] != '\0') ? raw_msg : "<no message>"
     );
+    __android_log_print(ANDROID_LOG_FATAL, kCrashTag, "%s", buf);
     __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", buf);
     jclass ex_cls = env->FindClass("java/lang/RuntimeException");
     if (ex_cls != nullptr) {
@@ -58,6 +62,7 @@ Java_dev_blood2d_poc_BloodBridge_nativeThreadLeave(JNIEnv* /* env */, jclass /* 
 JNIEXPORT jint JNICALL
 Java_dev_blood2d_poc_BloodBridge_nativeAbiVersion(JNIEnv* env, jclass /* clazz */) {
     const uint32_t ver = game_abi_version();
+    g_last_abi = ver;
     if (check_trap(env, "game_abi_version")) {
         return 0;
     }
