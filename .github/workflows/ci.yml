@@ -15,10 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Install Blood 0.0.25
+      - name: Install Blood 0.0.26
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.25
+          sh install.sh --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Run Blood tests and check
@@ -54,10 +54,10 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
 
-      - name: Install Blood 0.0.25
+      - name: Install Blood 0.0.26
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.25
+          sh install.sh --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Build Blood android-arm64 cdylib & debug APK
@@ -92,10 +92,10 @@ jobs:
         with:
           packages: "platforms;android-36 build-tools;36.0.0 cmake;3.22.1 ndk;28.2.13676358"
 
-      - name: Install Blood 0.0.25
+      - name: Install Blood 0.0.26
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.25
+          sh install.sh --version 0.0.26
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Build release APK and AAB

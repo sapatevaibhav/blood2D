@@ -2,7 +2,7 @@
 
 ## Pre-alpha notice
 
-Blood2D and the [Blood](https://github.com/anomalyco/blood) compiler (`v0.0.25`) are both **early pre-alpha**. Do not ship security-critical production workloads on this stack yet.
+Blood2D and the [Blood](https://github.com/anomalyco/blood) compiler (`v0.0.26`) are both **early pre-alpha**. Do not ship security-critical production workloads on this stack yet.
 
 ## Reporting a vulnerability
 
