@@ -12,6 +12,9 @@ data class ManifestPage(
     val height: Int,
     val filter: String,
     val placements: Int,
+    val format: String = "rgba8",
+    val fallback: String? = null,
+    val preload: Boolean = true,
 )
 
 data class ManifestFrame(
@@ -56,6 +59,7 @@ data class ManifestFont(
     val lineGap: Float,
     val isSdf: Int,
     val advances: ShortArray,
+    val offsets: ShortArray,
 )
 
 data class ManifestAudio(
@@ -127,6 +131,9 @@ class AssetManifest(
                         height = o.getInt("height"),
                         filter = o.optString("filter", "nearest"),
                         placements = o.optInt("placements", 0),
+                        format = o.optString("format", "rgba8"),
+                        fallback = if (o.has("fallback") && !o.isNull("fallback")) o.getString("fallback") else null,
+                        preload = o.optBoolean("preload", true),
                     )
                 )
             }
@@ -208,6 +215,12 @@ class AssetManifest(
                     val v = advJson.optInt(gi, 0).coerceIn(0, 0xFFFF)
                     advances[gi] = v.toShort()
                 }
+                val offJson = o.optJSONArray("offsets_units") ?: JSONArray()
+                val offsets = ShortArray(96)
+                for (gi in 0 until minOf(96, offJson.length())) {
+                    val v = offJson.optInt(gi, 0).coerceIn(-32768, 32767)
+                    offsets[gi] = v.toShort()
+                }
                 fonts.add(
                     ManifestFont(
                         path = o.getString("path"),
@@ -220,6 +233,7 @@ class AssetManifest(
                         lineGap = o.optDouble("line_gap", 2.0).toFloat(),
                         isSdf = if (o.optBoolean("is_sdf", false)) 1 else 0,
                         advances = advances,
+                        offsets = offsets,
                     )
                 )
             }

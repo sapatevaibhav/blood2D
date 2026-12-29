@@ -3,7 +3,7 @@ namespace blood2d.assets
 pub const MAX_ASSETS: u64 = 64
 pub const MAX_FRAMES: u64 = 256
 pub const MAX_FONTS: u64 = 4
-pub const MAX_TAGS: u64 = 64
+pub const MAX_TAGS: u64 = 48
 pub const FONT_GLYPHS: u64 = 96
 
 /// Set when `AssetEntry.frame_base` indexes `AssetTable.frames`.
@@ -64,6 +64,8 @@ pub struct FontMetrics {
     pub is_sdf: u32 = 0
     /// Per-glyph advance in 1/4096ths of `cell_w` (0 falls back to the monospace advance).
     pub advances: [u16; 96] = [0u16; 96]
+    /// Per-glyph horizontal bearing offset in signed 1/4096ths of `cell_w` (`margin - min_x`).
+    pub offsets: [i16; 96] = [0i16; 96]
 }
 
 /// Named Aseprite animation tag indexed by `(asset_key, name_key)` FNV-1a hashes.
@@ -85,7 +87,7 @@ pub struct AssetTable {
     pub entries: [AssetEntry; 64] = [AssetEntry {}; 64]
     pub frames: [FrameInfo; 256] = [FrameInfo {}; 256]
     pub fonts: [FontMetrics; 4] = [FontMetrics {}; 4]
-    pub tags: [AssetTag; 64] = [AssetTag {}; 64]
+    pub tags: [AssetTag; 48] = [AssetTag {}; 48]
     pub frame_next: u32 = 0
     pub font_next: u32 = 0
     pub tag_next: u32 = 0
@@ -268,7 +270,7 @@ pub fn AssetTable.register_frame(
     0
 }
 
-/// Registers offline-exported proportional font metrics for `path`.
+/// Registers offline-exported proportional font metrics (advances + horizontal offsets) for `path`.
 pub fn AssetTable.register_font(
     mut t: AssetTable,
     path: [u8],
@@ -281,6 +283,7 @@ pub fn AssetTable.register_font(
     line_gap: f32,
     is_sdf: u32,
     advances: [u16],
+    offsets: [i16],
 ) -> i32 {
     if path.len() == 0 || cols == 0 || rows == 0 || char_count == 0 || char_count > FONT_GLYPHS.to_u32() {
         return -1
@@ -303,17 +306,15 @@ pub fn AssetTable.register_font(
         return -1
     }
     let idx = if target < MAX_FONTS { target } else { free_idx }
-    let adv: [u16; 96] = [
-        0u16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ]
+    let adv: [u16; 96] = [0u16; 96]
+    let off: [i16; 96] = [0i16; 96]
     let n = if advances.len() < FONT_GLYPHS { advances.len() } else { FONT_GLYPHS }
     for i in 0..n {
         adv[i] = advances[i]
+    }
+    let m = if offsets.len() < FONT_GLYPHS { offsets.len() } else { FONT_GLYPHS }
+    for i in 0..m {
+        off[i] = offsets[i]
     }
     t.fonts[idx] = FontMetrics {
         key,
@@ -326,6 +327,7 @@ pub fn AssetTable.register_font(
         char_count,
         is_sdf,
         advances: adv,
+        offsets: off,
     }
     0
 }
@@ -470,7 +472,7 @@ pub fn AssetTable.clip_of(t: AssetTable, path: [u8]) -> blood2d.animation.Clip {
 test "asset registry supports shared atlas slots, frame_uv sub-rects, and updates in place" {
     assert std.mem.size_of<AssetEntry>() == 56
     assert std.mem.size_of<FrameInfo>() == 36
-    assert std.mem.size_of<FontMetrics>() == 232
+    assert std.mem.size_of<FontMetrics>() == 424
     assert std.mem.size_of<AssetTag>() == 32
     assert std.mem.size_of<AssetTable>() <= 16384
 
@@ -512,12 +514,14 @@ test "asset registry stores per-frame trim/rotation metadata and font advances" 
     assert (f1.flags & FRAME_FLAG_ROTATED_CW) != 0
 
     let advances: [u16; 96] = [2048u16; 96]
-    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, advances) == 0
+    let offsets: [i16; 96] = [-1024i16; 96]
+    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, advances, offsets) == 0
     let fm = table.font_metrics("font_sdf.png")
     assert fm.key != 0 && fm.cols == 16 && fm.rows == 6 && fm.cell_w == 32.0 && fm.is_sdf == 1
-    assert fm.advances[65] == 2048
+    assert fm.advances[65] == 2048 && fm.offsets[65] == -1024
+    assert std.mem.size_of<AssetTable>() <= 16384
     assert table.font_metrics("missing.png").key == 0
-    assert table.register_font("bad.png", 16, 6, 32, 97, 32.0, 40.0, 2.0, 0, advances) == -1
+    assert table.register_font("bad.png", 16, 6, 32, 97, 32.0, 40.0, 2.0, 0, advances, offsets) == -1
 
     assert table.register_tag("hero.aseprite", "run", 0, 1, 2) == 0
     let tc = table.tag_clip("hero.aseprite", "run", 150)

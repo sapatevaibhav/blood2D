@@ -39,6 +39,8 @@ vals = {
     "ICON": "",
     "MIN_SDK": "28",
     "DEBUG_HUD": "false",
+    "CUSTOM_FRAG": "",
+    "CUSTOM_GLES3_FRAG": "",
 }
 
 info_path = game_dir / "info.json"
@@ -62,6 +64,12 @@ if info_path.exists():
         if json_key in data and data[json_key] is not None:
             v = data[json_key]
             vals[env_key] = ("true" if v else "false") if isinstance(v, bool) else str(v)
+    cs = data.get("custom_shader")
+    if isinstance(cs, dict):
+        if cs.get("frag"):
+            vals["CUSTOM_FRAG"] = str(cs["frag"])
+        if cs.get("gles3_frag"):
+            vals["CUSTOM_GLES3_FRAG"] = str(cs["gles3_frag"])
 
 vals["RENDERER"] = vals["RENDERER"].lower()
 if vals["RENDERER"] not in ("vulkan", "gles3", "auto"):
@@ -93,6 +101,8 @@ while IFS='=' read -r k v; do
     ICON) ICON="$v" ;;
     MIN_SDK) MIN_SDK="$v" ;;
     DEBUG_HUD) DEBUG_HUD="$(echo "$v" | tr '[:upper:]' '[:lower:]')" ;;
+    CUSTOM_FRAG) CUSTOM_FRAG="$v" ;;
+    CUSTOM_GLES3_FRAG) CUSTOM_GLES3_FRAG="$v" ;;
   esac
 done <<< "$CFG_OUT"
 
@@ -140,11 +150,16 @@ fi
 python3 "$ROOT_DIR/tools/pack-assets.py" "${PACK_ARGS[@]}"
 
 # Compile Blood cdylib + generate C header.
-"$BLOOD_BIN" build "$PKG_NAME" \
+# When the game lives outside this workspace, invoke `blood build` from its directory.
+BUILD_CWD="$ROOT_DIR"
+if [[ "$GAME_DIR" != "$ROOT_DIR" && "$GAME_DIR" != "$ROOT_DIR/"* ]]; then
+  BUILD_CWD="$GAME_DIR"
+fi
+(cd "$BUILD_CWD" && "$BLOOD_BIN" build "$PKG_NAME" \
   --target android-arm64 \
   --emit cdylib \
   --emit-header "$ROOT_DIR/generated/game.h" \
-  -o "$ROOT_DIR/build/libblood_game.so"
+  -o "$ROOT_DIR/build/libblood_game.so")
 
 cp "$ROOT_DIR/build/libblood_game.so" "$ANDROID_MAIN/jniLibs/arm64-v8a/libblood_game.so"
 
@@ -165,16 +180,40 @@ else
   rm -f "$ANDROID_MAIN/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so"
 fi
 
+# Stage optional GLES3 custom fragment shader when configured in info.json.
+if [[ -n "$CUSTOM_GLES3_FRAG" ]]; then
+  GLES3_SRC="$GAME_DIR/$CUSTOM_GLES3_FRAG"
+  if [[ ! -f "$GLES3_SRC" ]]; then
+    echo "ERROR: custom_shader.gles3_frag not found: $GLES3_SRC" >&2
+    exit 1
+  fi
+  mkdir -p "$ANDROID_MAIN/assets/shaders"
+  cp "$GLES3_SRC" "$ANDROID_MAIN/assets/shaders/custom.gles3.frag"
+  echo "  shader:      staged $CUSTOM_GLES3_FRAG (GLES 3.0)"
+fi
+
 # Compile Vulkan SPIR-V shader headers only when Vulkan is enabled.
 if [[ "$RENDERER" == "vulkan" || "$RENDERER" == "auto" ]]; then
   SHADER_DIR="$ANDROID_MAIN/cpp/shaders"
   "$GLSLC" -fshader-stage=vert "$SHADER_DIR/batch.vert" -o "$ROOT_DIR/build/batch.vert.spv"
   "$GLSLC" -fshader-stage=frag "$SHADER_DIR/batch.frag" -o "$ROOT_DIR/build/batch.frag.spv"
-  python3 - "$ROOT_DIR/build/batch.vert.spv" "$ROOT_DIR/build/batch.frag.spv" "$ROOT_DIR/generated/vulkan_shaders.h" <<'PY'
+  CUSTOM_SPV=""
+  if [[ -n "$CUSTOM_FRAG" ]]; then
+    CUSTOM_SRC="$GAME_DIR/$CUSTOM_FRAG"
+    if [[ ! -f "$CUSTOM_SRC" ]]; then
+      echo "ERROR: custom_shader.frag not found: $CUSTOM_SRC" >&2
+      exit 1
+    fi
+    CUSTOM_SPV="$ROOT_DIR/build/custom.frag.spv"
+    "$GLSLC" -fshader-stage=frag "$CUSTOM_SRC" -o "$CUSTOM_SPV"
+    echo "  shader:      compiled $CUSTOM_FRAG (Vulkan SPIR-V)"
+  fi
+  python3 - "$ROOT_DIR/build/batch.vert.spv" "$ROOT_DIR/build/batch.frag.spv" "$ROOT_DIR/generated/vulkan_shaders.h" "$CUSTOM_SPV" <<'PY'
 import pathlib, struct, sys
 
 vert = pathlib.Path(sys.argv[1]).read_bytes()
 frag = pathlib.Path(sys.argv[2]).read_bytes()
+custom_path = sys.argv[4] if len(sys.argv) > 4 else ""
 
 def emit(name, data):
     words = struct.unpack(f"<{len(data)//4}I", data)
@@ -185,7 +224,7 @@ def emit(name, data):
     lines.append("};")
     return "\n".join(lines)
 
-out = "\n".join([
+parts = [
     "#pragma once",
     "#include <stdint.h>",
     "",
@@ -193,8 +232,15 @@ out = "\n".join([
     "",
     emit("kBatchFragSpv", frag),
     "",
-])
-pathlib.Path(sys.argv[3]).write_text(out)
+]
+if custom_path:
+    parts.append("#define BLOOD2D_HAS_CUSTOM_SHADER 1")
+    parts.append(emit("kCustomFragSpv", pathlib.Path(custom_path).read_bytes()))
+    parts.append("")
+else:
+    parts.append("#define BLOOD2D_HAS_CUSTOM_SHADER 0")
+    parts.append("")
+pathlib.Path(sys.argv[3]).write_text("\n".join(parts))
 PY
 fi
 

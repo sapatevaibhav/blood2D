@@ -227,14 +227,16 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterFont(
     jfloat cell_h,
     jfloat line_gap,
     jint is_sdf,
-    jshortArray advances
+    jshortArray advances,
+    jshortArray offsets
 ) {
-    if (path_bytes == nullptr || advances == nullptr) {
+    if (path_bytes == nullptr || advances == nullptr || offsets == nullptr) {
         return -1;
     }
     const jsize path_len = env->GetArrayLength(path_bytes);
     const jsize adv_len = env->GetArrayLength(advances);
-    if (path_len <= 0 || adv_len <= 0) {
+    const jsize off_len = env->GetArrayLength(offsets);
+    if (path_len <= 0 || adv_len <= 0 || off_len <= 0) {
         return -1;
     }
     jbyte* path = env->GetByteArrayElements(path_bytes, nullptr);
@@ -243,6 +245,12 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterFont(
     }
     jshort* adv = env->GetShortArrayElements(advances, nullptr);
     if (adv == nullptr) {
+        env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
+        return -1;
+    }
+    jshort* off = env->GetShortArrayElements(offsets, nullptr);
+    if (off == nullptr) {
+        env->ReleaseShortArrayElements(advances, adv, JNI_ABORT);
         env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
         return -1;
     }
@@ -258,8 +266,11 @@ Java_dev_blood2d_poc_BloodBridge_nativeRegisterFont(
         static_cast<float>(line_gap),
         is_sdf <= 0 ? 0u : 1u,
         reinterpret_cast<const uint16_t*>(adv),
-        static_cast<size_t>(adv_len)
+        static_cast<size_t>(adv_len),
+        reinterpret_cast<const int16_t*>(off),
+        static_cast<size_t>(off_len)
     );
+    env->ReleaseShortArrayElements(offsets, off, JNI_ABORT);
     env->ReleaseShortArrayElements(advances, adv, JNI_ABORT);
     env->ReleaseByteArrayElements(path_bytes, path, JNI_ABORT);
     if (check_trap(env, "game_register_font")) {

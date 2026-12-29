@@ -68,7 +68,7 @@ class DrawBatch(val maxCommands: Int = MAX_COMMANDS) {
 }
 
 object BloodBridge {
-    const val EXPECTED_ABI_VERSION: Int = 11
+    const val EXPECTED_ABI_VERSION: Int = 12
     const val SAVE_MAX_BYTES: Int = 396
 
     init {
@@ -127,6 +127,7 @@ object BloodBridge {
         lineGap: Float,
         isSdf: Int,
         advances: ShortArray,
+        offsets: ShortArray,
     ): Int
     @JvmStatic external fun nativeRegisterTag(
         pathBytes: ByteArray,
@@ -223,6 +224,7 @@ object BloodBridge {
         lineGap: Float,
         isSdf: Int,
         advances: ShortArray,
+        offsets: ShortArray,
     ): Int {
         return nativeRegisterFont(
             path.toByteArray(Charsets.UTF_8),
@@ -235,6 +237,7 @@ object BloodBridge {
             lineGap,
             isSdf,
             advances,
+            offsets,
         )
     }
 

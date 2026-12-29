@@ -14,6 +14,15 @@ object VulkanNative {
         rgbaBytes: ByteArray,
         linear: Boolean,
     ): Boolean
+    @JvmStatic external fun nativeUploadCompressed(
+        slot: Int,
+        width: Int,
+        height: Int,
+        formatCode: Int,
+        blockBytes: ByteArray,
+        linear: Boolean,
+    ): Boolean
+    @JvmStatic external fun nativeReleaseTexture(slot: Int)
     @JvmStatic external fun nativeRenderBatch(
         screenWidth: Int,
         screenHeight: Int,
@@ -63,6 +72,26 @@ class VulkanRenderer : RendererBackend {
 
     override fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean): Boolean {
         return VulkanNative.nativeUploadTexture(slot, width, height, rgba, linear)
+    }
+
+    override fun uploadCompressed(
+        slot: Int,
+        width: Int,
+        height: Int,
+        format: String,
+        blocks: ByteArray,
+        linear: Boolean,
+    ): Boolean {
+        val code = when (format.lowercase()) {
+            "astc_4x4", "astc" -> 1
+            "etc2_rgba8", "etc2" -> 2
+            else -> return false
+        }
+        return VulkanNative.nativeUploadCompressed(slot, width, height, code, blocks, linear)
+    }
+
+    override fun releaseTexture(slot: Int) {
+        VulkanNative.nativeReleaseTexture(slot)
     }
 
     override fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch) {

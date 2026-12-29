@@ -46,6 +46,8 @@ DEFAULT_CONFIG = {
     "rotate": True,
     "padding": 1,
     "extrude": True,
+    "compression": "none",
+    "stream_pages": [],
     "fonts": {},
     "audio_slots": {},
 }
@@ -734,7 +736,7 @@ def load_asset_config(config_path):
         return cfg
     if not isinstance(raw, dict):
         fail(f"{config_path}: 'assets' must be a JSON object")
-    for key in ("max_atlas_size", "power_of_two", "trim", "rotate", "padding", "extrude"):
+    for key in ("max_atlas_size", "power_of_two", "trim", "rotate", "padding", "extrude", "compression", "stream_pages"):
         if key in raw:
             cfg[key] = raw[key]
     try:
@@ -744,8 +746,13 @@ def load_asset_config(config_path):
         cfg["trim"] = bool(cfg["trim"])
         cfg["rotate"] = bool(cfg["rotate"])
         cfg["extrude"] = bool(cfg["extrude"])
+        cfg["compression"] = str(cfg["compression"]).lower()
     except (TypeError, ValueError) as exc:
         fail(f"{config_path}: invalid assets config ({exc})")
+    if cfg["compression"] not in ("none", "astc", "etc2"):
+        fail(f"{config_path}: assets.compression must be none, astc, or etc2 (got {cfg['compression']})")
+    if not isinstance(cfg["stream_pages"], list):
+        fail(f"{config_path}: assets.stream_pages must be a list of page indices")
     if not (64 <= cfg["max_atlas_size"] <= 4096):
         fail(f"{config_path}: assets.max_atlas_size must be in 64..4096 (got {cfg['max_atlas_size']})")
     if cfg["power_of_two"] and (cfg["max_atlas_size"] & (cfg["max_atlas_size"] - 1)) != 0:
@@ -972,17 +979,43 @@ def pack(assets_dir, out_dir, config_path, allow_missing=False):
             asset["page"] = page_index
             frames_by_path[item["path"]].append((item["frame_index"], frame))
         filename = f"atlas_{page_index}.png"
-        (out_dir / filename).write_bytes(encode_png(pw, ph, bytes(atlas)))
-        pages_manifest.append({
+        png_path = out_dir / filename
+        png_path.write_bytes(encode_png(pw, ph, bytes(atlas)))
+        page_entry = {
             "index": page_index,
             "slot": slot,
             "file": filename,
+            "format": "rgba8",
             "width": pw,
             "height": ph,
             "filter": filter_name,
-            "bytes": (out_dir / filename).stat().st_size,
+            "preload": page_index not in cfg["stream_pages"],
+            "bytes": png_path.stat().st_size,
             "placements": len(page.placements),
-        })
+        }
+        comp = cfg["compression"]
+        if comp in ("astc", "etc2") and filter_name == "nearest":
+            enc = shutil.which("astcenc") if comp == "astc" else (shutil.which("etc2comp") or shutil.which("etcpak"))
+            if enc:
+                import subprocess
+                ktx_name = f"atlas_{page_index}.ktx"
+                ktx_path = out_dir / ktx_name
+                cmd = (
+                    [enc, "-cl", str(png_path), str(ktx_path), "4x4", "-medium"]
+                    if comp == "astc"
+                    else ([enc, str(png_path), "-format", "RGBA8", "-output", str(ktx_path)] if "etc2comp" in enc else [enc, str(png_path), str(ktx_path), "-etc2"])
+                )
+                rc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+                if rc == 0 and ktx_path.exists() and ktx_path.stat().st_size > 68:
+                    page_entry["file"] = ktx_name
+                    page_entry["format"] = "astc_4x4" if comp == "astc" else "etc2_rgba8"
+                    page_entry["fallback"] = filename
+                    page_entry["bytes"] = ktx_path.stat().st_size
+                else:
+                    print(f"WARN: {comp} encoder failed for {filename}; keeping PNG", file=sys.stderr)
+            else:
+                print(f"WARN: compression='{comp}' requested but no encoder found on PATH; keeping PNG fallback", file=sys.stderr)
+        pages_manifest.append(page_entry)
 
     for asset in assets:
         ordered = [frame for _, frame in sorted(frames_by_path[asset["path"]], key=lambda pair: pair[0])]

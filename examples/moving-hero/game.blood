@@ -1,6 +1,6 @@
 namespace moving_hero
 
-pub const ABI_VERSION: u32 = 11
+pub const ABI_VERSION: u32 = 12
 priv const VIRTUAL_W: f32 = 540.0
 priv const VIRTUAL_H: f32 = 960.0
 priv const TRAIL_LEN: u64 = 5
@@ -504,10 +504,11 @@ pub fn register_font(
     line_gap: f32,
     is_sdf: u32,
     advances: [u16],
+    offsets: [i16],
 ) -> i32 {
     provide { AssetSlot, std.Unsafe } {
         let table = load_assets()
-        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances)
+        let rc = table.register_font(path, cols, rows, first_char, char_count, cell_w, cell_h, line_gap, is_sdf, advances, offsets)
         store_assets(move table)
         rc
     }

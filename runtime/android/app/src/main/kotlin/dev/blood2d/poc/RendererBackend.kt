@@ -22,6 +22,19 @@ interface RendererBackend {
     fun onSurfaceChanged(width: Int, height: Int)
     fun uploadTexture(slot: Int, bitmap: Bitmap)
     fun uploadRgba(slot: Int, width: Int, height: Int, rgba: ByteArray, linear: Boolean = false): Boolean
+    /** Uploads pre-compressed ASTC 4x4 or ETC2 RGBA8 block payload; returns false if unsupported. */
+    fun uploadCompressed(
+        slot: Int,
+        width: Int,
+        height: Int,
+        format: String,
+        blocks: ByteArray,
+        linear: Boolean = false,
+    ): Boolean = false
+    /** Releases a previously uploaded texture slot (used by multi-page streaming). */
+    fun releaseTexture(slot: Int) = Unit
+    /** Optionally sets a custom GLSL fragment shader source for `CMD_CUSTOM_BASE..+3` runs (GLES3). */
+    fun setCustomFragmentShader(source: String): Boolean = false
     fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch)
     fun onSurfaceLost()
 }

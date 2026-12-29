@@ -24,6 +24,10 @@ pub struct BitmapFont {
     pub has_metrics: u32 = 0
     /// Per-glyph advances in 1/4096ths of `cell_w` (0 falls back to `advance`).
     pub advances: [u16; 96] = [0u16; 96]
+    /// Per-glyph horizontal bearing offsets in signed 1/4096ths of `cell_w` (`margin - min_x`).
+    pub offsets: [i16; 96] = [0i16; 96]
+    /// 1 when any non-zero horizontal bearing offset was loaded.
+    pub has_offsets: u32 = 0
 }
 
 /// Builds a `BitmapFont` from a registered `AssetEntry` (inheriting its atlas slot & UV bounds).
@@ -100,6 +104,13 @@ pub fn BitmapFont.from_font_metrics(
     if !base.valid() {
         return base
     }
+    let any_off: u32 = 0
+    for i in 0..96u64 {
+        if metrics.offsets[i] != 0i16 {
+            any_off = 1
+            break
+        }
+    }
     BitmapFont {
         cell_w: if metrics.cell_w > 0.0 { metrics.cell_w } else { base.cell_w },
         cell_h: if metrics.cell_h > 0.0 { metrics.cell_h } else { base.cell_h },
@@ -109,6 +120,8 @@ pub fn BitmapFont.from_font_metrics(
         is_sdf: metrics.is_sdf,
         has_metrics: 1,
         advances: metrics.advances,
+        offsets: metrics.offsets,
+        has_offsets: any_off,
         ..base
     }
 }
@@ -202,6 +215,20 @@ pub fn BitmapFont.measure_width(f: BitmapFont, text: [u8], scale: f32) -> f32 {
     if cur > best { cur } else { best }
 }
 
+/// Horizontal bearing offset for one character at `scale == 1` (`0.0` if absent).
+pub fn BitmapFont.offset_for(f: BitmapFont, raw_ch: u8) -> f32 {
+    if f.has_offsets != 0 {
+        let idx = glyph_index(f, raw_ch)
+        if idx < 96u32 {
+            let off = f.offsets[idx]
+            if off != 0i16 {
+                return f.cell_w * off.to_f32() / 4096.0
+            }
+        }
+    }
+    0.0
+}
+
 /// Emits one textured sprite quad per visible glyph (skipping spaces). Supports `\n`.
 pub fn BitmapFont.draw(
     f: BitmapFont,
@@ -234,7 +261,8 @@ pub fn BitmapFont.draw(
             continue
         }
         let uv = f.glyph_uv(ch)
-        let rect = blood2d.math.Rect.new(cx, cy, gw, gh)
+        let gx = cx + f.offset_for(ch) * scale
+        let rect = blood2d.math.Rect.new(gx, cy, gw, gh)
         let cmd = if f.is_sdf != 0 {
             sdf_cmd(f.tex_id, rect, uv, color)
         } else {
@@ -247,9 +275,9 @@ pub fn BitmapFont.draw(
 }
 
 /// Computes the horizontal bearing offset for centered proportional SDF glyphs
-/// (glyphs sit centered inside their `cell_w` box, so the inked span is shifted right).
+/// (only needed when per-glyph `offsets` were not supplied by the asset packer).
 priv fn sdf_center_shift(f: BitmapFont, text: [u8], scale: f32) -> f32 {
-    if f.has_metrics == 0 || f.is_sdf == 0 || text.len() == 0 {
+    if f.has_offsets != 0 || f.has_metrics == 0 || f.is_sdf == 0 || text.len() == 0 {
         return 0.0
     }
     let first_adv: f32 = 0.0
@@ -408,23 +436,27 @@ test "offline font metrics enable proportional advances and wrap/measure" {
     let table = blood2d.assets.AssetTable {}
     assert table.register_region("font_sdf.png", 2, 512, 240, 1, 0, 0, 0.0, 0.0, 1.0, 1.0) == 0
     let adv: [u16; 96] = [0u16; 96]
+    let offs: [i16; 96] = [0i16; 96]
     for i in 0..96u64 { adv[i] = 2048u16 } // half-cell advance
     adv[65 - 32] = 8192u16 // 'A' = 2x cell
-    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv) == 0
+    offs[65 - 32] = -1024i16 // -8.0 px bearing in 32px cell
+    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv, offs) == 0
     let font = BitmapFont.from_assets(table, "font_sdf.png")
-    assert font.valid() && font.has_metrics == 1 && font.is_sdf == 1
+    assert font.valid() && font.has_metrics == 1 && font.is_sdf == 1 && font.has_offsets == 1
     assert font.advance_for(65u8) == 64.0
+    assert font.offset_for(65u8) == -8.0
     assert font.advance_for(66u8) == 16.0
     assert font.measure_width("AB", 1.0) == 80.0
 
     let cmds: [DrawCmd; 16] = [DrawCmd {}; 16]
     let n = font.draw(mut cmds, 0, "AB", 0.0, 0.0, 1.0, blood2d.math.Color.white())
-    assert n == 2 && cmds[1].x == 64.0
+    assert n == 2 && cmds[0].x == -8.0 && cmds[1].x == 64.0
 
-    // Proportional SDF centering compensates for glyph left-padding inside cell_w.
+    // Legacy metrics without offsets fall back to automatic SDF centering.
     let adv_sdf: [u16; 96] = [0u16; 96]
+    let zero_offs: [i16; 96] = [0i16; 96]
     for i in 0..96u64 { adv_sdf[i] = 1536u16 } // 12.0 px advance in a 32 px cell
-    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv_sdf) == 0
+    assert table.register_font("font_sdf.png", 16, 6, 32, 96, 32.0, 40.0, 2.0, 1, adv_sdf, zero_offs) == 0
     let sdf_prop = BitmapFont.from_assets(table, "font_sdf.png")
     let n_c = sdf_prop.draw_centered(mut cmds, 0, "O", 200.0, 10.0, 1.0, blood2d.math.Color.white())
     assert n_c == 1 && blood2d.math.abs_f32((cmds[0].x + 16.0) - 200.0) < 0.01

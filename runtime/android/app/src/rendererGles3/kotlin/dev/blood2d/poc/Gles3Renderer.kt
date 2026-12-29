@@ -23,6 +23,10 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         private set
 
     private var program: Int = 0
+    private var customProgram: Int = 0
+    private var customLocScreen: Int = -1
+    private var customLocTex: Int = -1
+    private var customLocMode: Int = -1
     private var vao: Int = 0
     private var vbo: Int = 0
     private var locScreen: Int = -1
@@ -142,6 +146,78 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         return true
     }
 
+    override fun uploadCompressed(
+        slot: Int,
+        width: Int,
+        height: Int,
+        format: String,
+        blocks: ByteArray,
+        linear: Boolean,
+    ): Boolean {
+        val glFormat = when (format.lowercase()) {
+            "etc2_rgba8", "etc2" -> 0x9278 // GL_COMPRESSED_RGBA8_ETC2_EAC (core ES 3.0)
+            "astc_4x4", "astc" -> {
+                val exts = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
+                if (!exts.contains("GL_KHR_texture_compression_astc_ldr")) {
+                    Log.w(TAG, "ASTC 4x4 not supported on this GLES3 driver")
+                    return false
+                }
+                0x93B0 // GL_COMPRESSED_RGBA_ASTC_4x4_KHR
+            }
+            else -> return false
+        }
+        val ids = IntArray(1)
+        GLES30.glGenTextures(1, ids, 0)
+        val texId = ids[0]
+        val buf = ByteBuffer.allocateDirect(blocks.size).order(ByteOrder.nativeOrder()).apply {
+            put(blocks)
+            position(0)
+        }
+        val filter = if (linear) GLES30.GL_LINEAR else GLES30.GL_NEAREST
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, filter)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glCompressedTexImage2D(GLES30.GL_TEXTURE_2D, 0, glFormat, width, height, 0, blocks.size, buf)
+        val err = GLES30.glGetError()
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (err != GLES30.GL_NO_ERROR) {
+            GLES30.glDeleteTextures(1, intArrayOf(texId), 0)
+            Log.w(TAG, "glCompressedTexImage2D failed err=$err format=$format")
+            return false
+        }
+        textures[slot] = texId
+        Log.i(TAG, "Uploaded compressed texture slot=$slot ${width}x${height} format=$format bytes=${blocks.size}")
+        return true
+    }
+
+    override fun releaseTexture(slot: Int) {
+        if (slot <= 0) return
+        val id = textures.remove(slot) ?: return
+        GLES30.glDeleteTextures(1, intArrayOf(id), 0)
+    }
+
+    override fun setCustomFragmentShader(source: String): Boolean {
+        if (program == 0 || source.isBlank()) return false
+        return try {
+            val vert = compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
+            val frag = compileShader(GLES30.GL_FRAGMENT_SHADER, source)
+            val next = linkProgram(vert, frag)
+            GLES30.glDeleteShader(vert)
+            GLES30.glDeleteShader(frag)
+            if (customProgram != 0) GLES30.glDeleteProgram(customProgram)
+            customProgram = next
+            customLocScreen = GLES30.glGetUniformLocation(next, "uScreen")
+            customLocTex = GLES30.glGetUniformLocation(next, "uTex")
+            customLocMode = GLES30.glGetUniformLocation(next, "uMode")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Custom GLES3 fragment shader failed: ${t.message}")
+            false
+        }
+    }
+
     override fun renderBatch(screenWidth: Int, screenHeight: Int, batch: DrawBatch) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val count = batch.count
@@ -156,7 +232,7 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
         var out = 0
         for (i in 0 until count) {
             val kind = ints[i * DrawBatch.INTS_PER_CMD + 1]
-            if (kind >= 3) continue
+            if (kind == 3 || kind == 4) continue
             val base = i * DrawBatch.FLOATS_PER_CMD
             val x0 = f[base + 0]
             val y0 = f[base + 1]
@@ -300,15 +376,27 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
             }
             val slot = ints[runStart * DrawBatch.INTS_PER_CMD + 0]
             val isSdf = kind == 2
+            val isCustom = kind >= 16
             var runEnd = runStart + 1
             while (runEnd < count
-                && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] < 3
+                && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] != 3
+                && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] != 4
                 && ints[runEnd * DrawBatch.INTS_PER_CMD + 0] == slot
                 && ints[runEnd * DrawBatch.INTS_PER_CMD + 1] == kind
             ) {
                 runEnd += 1
             }
-            GLES30.glUniform1f(locMode, if (isSdf) 1f else 0f)
+            if (isCustom && customProgram != 0) {
+                GLES30.glUseProgram(customProgram)
+                GLES30.glUniform2f(customLocScreen, screenWidth.toFloat(), screenHeight.toFloat())
+                GLES30.glUniform1i(customLocTex, 0)
+                GLES30.glUniform1f(customLocMode, (kind - 16).toFloat())
+            } else {
+                GLES30.glUseProgram(program)
+                GLES30.glUniform2f(locScreen, screenWidth.toFloat(), screenHeight.toFloat())
+                GLES30.glUniform1i(locTex, 0)
+                GLES30.glUniform1f(locMode, if (isSdf) 1f else 0f)
+            }
             val glTex = textures[slot] ?: whiteTex
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, glTex)
             val vertCount = (runEnd - runStart) * VERTS_PER_QUAD
@@ -328,6 +416,10 @@ class Gles3Renderer(maxCommands: Int = DrawBatch.MAX_COMMANDS) : RendererBackend
 
     override fun onSurfaceLost() {
         program = 0
+        customProgram = 0
+        customLocScreen = -1
+        customLocTex = -1
+        customLocMode = -1
         vao = 0
         vbo = 0
         locScreen = -1

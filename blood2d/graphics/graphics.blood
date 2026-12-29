@@ -7,6 +7,10 @@ pub const CMD_SDF: u32 = 2
 pub const CMD_CLIP_SET: u32 = 3
 /// Control command: resets hardware scissor/clip rectangle to the full viewport.
 pub const CMD_CLIP_RESET: u32 = 4
+/// First custom shader/material command kind (`16..19` = material slots `0..3`).
+/// Pairs with `info.json` `"custom_shader": { "frag": "shaders/custom.frag" }`.
+pub const CMD_CUSTOM_BASE: u32 = 16
+pub const MAX_CUSTOM_MATERIALS: u32 = 4
 
 /// Maximum number of draw commands accepted per frame by the native Android host (`game_jni.cpp`).
 /// Cull off-screen tiles and keep minimap/particle counts within this budget to avoid truncation.
@@ -220,6 +224,40 @@ pub fn sdf_cmd(
     }
 }
 
+/// Emits a quad/sprite rendered with optional custom shader/material slot (`0..3`).
+/// When no custom shader is bundled in `info.json`, renderers fall back to the default batch shader.
+pub fn custom_cmd(
+    material_id: u32,
+    tex_id: u32,
+    rect: blood2d.math.Rect,
+    uv: blood2d.math.Rect,
+    tint: blood2d.math.Color,
+    rotation: f32,
+    flags: u32,
+) -> DrawCmd {
+    let slot = if material_id >= MAX_CUSTOM_MATERIALS { 0u32 } else { material_id }
+    DrawCmd {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        u0: uv.x,
+        v0: uv.y,
+        u1: uv.x + uv.w,
+        v1: uv.y + uv.h,
+        r: tint.r,
+        g: tint.g,
+        b: tint.b,
+        a: tint.a,
+        rotation,
+        pivot_x: 0.5,
+        pivot_y: 0.5,
+        tex_id,
+        kind: CMD_CUSTOM_BASE + slot,
+        flags,
+    }
+}
+
 /// Appends a command into `out` if capacity remains. Returns the updated count.
 pub fn push_cmd(mut out: [DrawCmd], count: u64, cmd: DrawCmd) -> u64 {
     if count >= out.len() {
@@ -275,5 +313,7 @@ test "scissor clip control commands carry screen rect without changing DrawCmd s
     assert clip.kind == CMD_CLIP_SET && clip.x == 12.0 && clip.y == 24.0 && clip.w == 200.0 && clip.h == 120.0
     let reset = clip_reset_cmd()
     assert reset.kind == CMD_CLIP_RESET
+    let custom = custom_cmd(2u32, 1u32, blood2d.math.Rect.new(0.0, 0.0, 32.0, 32.0), blood2d.math.Rect.new(0.0, 0.0, 1.0, 1.0), blood2d.math.Color.white(), 0.25, 0u32)
+    assert custom.kind == CMD_CUSTOM_BASE + 2u32 && custom.tex_id == 1u32 && custom.rotation == 0.25
     assert std.mem.size_of<DrawCmd>() == 72
 }
