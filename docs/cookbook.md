@@ -1,6 +1,6 @@
 # Blood2D Cookbook
 
-Practical copy-paste recipes for **Blood `0.0.26`** and **C ABI v12**. See [api-reference.md](api-reference.md) for the full module list and CLI flags.
+Practical copy-paste recipes for **Blood `0.0.28`** and **C ABI v12**. See [api-reference.md](api-reference.md) for the full module list and CLI flags.
 
 ---
 

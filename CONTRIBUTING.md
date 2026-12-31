@@ -4,7 +4,7 @@ Blood2D is an independent, pre-alpha open-source framework for building Android 
 
 ## Development setup
 
-- **Blood `0.0.26`** (pinned in `workspace.blood`)
+- **Blood `0.0.28`** (pinned in `workspace.blood`)
 - **JDK 17+**
 - **Android SDK** (`platform 36`, `build-tools`) and **NDK `28.2.13676358`** (includes `glslc` and `AAudio`)
 - **Gradle `8.x`** (AGP `8.13.2` is pinned; Gradle `9.6+` is incompatible with AGP `8.x`)

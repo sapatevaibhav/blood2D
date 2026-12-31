@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C4122F?style=flat&labelColor=16090C" alt="MIT license"></a>
-  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.26-C4122F?style=flat&labelColor=16090C" alt="Blood 0.0.26"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/Blood-0.0.28-C4122F?style=flat&labelColor=16090C" alt="Blood 0.0.28"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Android-API_28%2B_arm64-C4122F?style=flat&labelColor=16090C" alt="Android API 28+ arm64"></a>
   <a href="docs/vulkan-evaluation.md"><img src="https://img.shields.io/badge/renderer-Vulkan_%2F_GLES_3.0-C4122F?style=flat&labelColor=16090C" alt="Vulkan and GLES 3.0"></a>
 </p>
@@ -18,7 +18,7 @@ Write native Android 2D games in [Blood](https://blood-lang.org) — logic, anim
 
 No visual editor, no JS runtime, no WebView, no third-party engine wrapper.
 
-> **Independent, pre-alpha project:** Not affiliated with Anomaly. Both Blood (`v0.0.26`) and Blood2D may change before `1.0`.
+> **Independent, pre-alpha project:** Not affiliated with Anomaly. Both Blood (`v0.0.28`) and Blood2D may change before `1.0`.
 
 <p align="center">
   <img src="assets/hero-demo.svg" width="840" alt="Aseprite sprites decoded in Blood: hero.aseprite (16x16, 2 frames, 150ms), basket.aseprite (16x16, 2 frames, 180ms), gem.aseprite (16x16, 2 frames, 160ms), and hazard.aseprite (16x16, 2 frames, 120ms).">
@@ -63,7 +63,7 @@ No visual editor, no JS runtime, no WebView, no third-party engine wrapper.
 
 ## Quick start
 
-**Requires:** [Blood `0.0.26`](https://github.com/anomalyco/blood/releases), JDK 17+, Android SDK (`platform 36`), NDK `28.2.13676358`, and an `arm64-v8a` Android device (API 28+). Gradle `8.14.5` is included via `runtime/android/gradlew`.
+**Requires:** [Blood `0.0.28`](https://github.com/anomalyco/blood/releases), JDK 17+, Android SDK (`platform 36`), NDK `28.2.13676358`, and an `arm64-v8a` Android device (API 28+). Gradle `8.14.5` is included via `runtime/android/gradlew`.
 
 ```sh
 sh tools/install.sh                          # Install `blood2d` into ~/.local/bin
@@ -158,7 +158,7 @@ runtime/android/  Clean Android host template (Kotlin, C++17 JNI, Gradle wrapper
 tools/            blood2d CLI, offline asset packer, and Android build script
 docs/             API reference, benchmarks, and README screenshots
 examples/         moving-hero, gem-catcher, lane-runner, and bloodwave (showcase link)
-workspace.blood   Pinned Blood 0.0.26 workspace
+workspace.blood   Pinned Blood 0.0.28 workspace
 ```
 
 ## Status & limits
@@ -166,7 +166,7 @@ workspace.blood   Pinned Blood 0.0.26 workspace
 - **Platform:** Android `arm64-v8a` only (API 28+); no iOS, desktop, or `x86_64` emulator ABI.
 - **Tested devices:** **OnePlus CPH2793** (Adreno 825, Android 16, 120 Hz), **vivo V2247** (Adreno 610, Android 15, 60 Hz), **Xiaomi M1906G7I** (Mali-G76 MC4, Android 11, 60 Hz), and **Xiaomi M2010J19SG** (Adreno 610, Android 16, `1080×2340` @ 60 Hz). Active `VK_LAYER_KHRONOS_validation` passes with **0 errors / 0 warnings** on both Adreno 825 and Mali-G76 MC4.
 - **Asset limits:** Up to `64` named assets, `256` frames, `48` animation tags, and `4` font metric tables per game (multi-page `atlas_*.png` output via `tools/pack-assets.py`).
-- **Pre-alpha toolchain:** Blood `v0.0.26` expects breaking changes before `1.0`.
+- **Pre-alpha toolchain:** Blood `v0.0.28` expects breaking changes before `1.0`.
 
 ## Contributing & License
 

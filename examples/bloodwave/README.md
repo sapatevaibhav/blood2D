@@ -1,6 +1,6 @@
 # BloodWave
 
-A portrait, one-thumb **maze dungeon survivors** game built with **Blood2D** (`Blood 0.0.26`, **C ABI v12**).
+A portrait, one-thumb **maze dungeon survivors** game built with **Blood2D** (`Blood 0.0.28`, **C ABI v12**).
 
 **Source repo:** [github.com/sapatevaibhav/bloodwave](https://github.com/sapatevaibhav/bloodwave)
 

@@ -566,7 +566,7 @@ copy_vendor_sdk() {
   sha="$(git -C "$ROOT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
   cat > "$dst/.blood2d-version" <<EOF
 abi=12
-blood=0.0.26
+blood=0.0.28
 commit=$sha
 EOF
 }
@@ -585,7 +585,7 @@ Workspace {
         ".",
         "vendor/blood2d",
     ]
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
 }
 EOF
   local name
@@ -594,7 +594,7 @@ EOF
     cat > "$dir/README.md" <<EOF
 # $name
 
-Standalone Blood2D game project (ABI v12, Blood \`0.0.26\`).
+Standalone Blood2D game project (ABI v12, Blood \`0.0.28\`).
 
 \`\`\`sh
 blood2d build . --renderer vulkan
@@ -618,7 +618,7 @@ cmd_sync() {
     exit 1
   fi
   copy_vendor_sdk "$game_dir"
-  echo "OK: synced vendor/blood2d/ in $game_dir to ABI v12 (Blood 0.0.26)"
+  echo "OK: synced vendor/blood2d/ in $game_dir to ABI v12 (Blood 0.0.28)"
   local game_abi
   game_abi="$(grep -oE 'ABI_VERSION[^=]*=[[:space:]]*[0-9]+' "$game_dir/game.blood" "$game_dir/types.blood" 2>/dev/null | head -n 1 | grep -oE '[0-9]+$' || true)"
   if [[ -n "$game_abi" && "$game_abi" != "12" ]]; then

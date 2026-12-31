@@ -1,6 +1,6 @@
 # Blood2D API & CLI Reference
 
-Pre-alpha reference matching **Blood `0.0.26`** and **C ABI v12**. For practical recipes, see [cookbook.md](cookbook.md).
+Pre-alpha reference matching **Blood `0.0.28`** and **C ABI v12**. For practical recipes, see [cookbook.md](cookbook.md).
 
 ## CLI (`tools/blood2d`)
 
